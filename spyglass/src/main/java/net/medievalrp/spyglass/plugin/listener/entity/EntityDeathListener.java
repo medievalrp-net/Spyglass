@@ -1,8 +1,13 @@
 package net.medievalrp.spyglass.plugin.listener.entity;
 
+import io.papermc.paper.entity.EntitySerializationFlag;
 import java.util.Base64;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.function.LongSupplier;
 import net.medievalrp.spyglass.api.event.EntityDeathRecord;
 import net.medievalrp.spyglass.api.event.EntityHitRecord;
 import net.medievalrp.spyglass.api.event.ItemDropRecord;
@@ -18,13 +23,16 @@ import net.medievalrp.spyglass.plugin.util.BlockLocations;
 import net.medievalrp.spyglass.api.capture.ItemSerialization;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.entity.Boss;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.ApiStatus;
@@ -59,17 +67,86 @@ public final class EntityDeathListener implements RecordingListener {
     // here. See the drop loop in onEntityDeath for the rollback-flush note.
     private final Executor serializer;
 
+    // Pre-death snapshots (#381). Paper refuses to serialize a dying entity
+    // without the FORCE flag, and by then health is zero, so the snapshot is
+    // taken on the damage event that is about to kill it: the entity is still
+    // alive, whole and wearing its gear. Only lethal hits on entities a
+    // rollback could ever resurrect (not players, not hostile mobs) pay for a
+    // serialize, so the main-thread cost is one serialize per such death
+    // rather than per hit. Entries live only from the lethal hit to the death
+    // event of the same damage call; the ones a totem or a cancelled death
+    // leaves behind age out. Concurrent: region threads under parallel world
+    // ticking write it.
+    static final long SNAPSHOT_TTL_NANOS = 1_000_000_000L;
+    private static final int SNAPSHOT_PURGE_SIZE = 64;
+    private final Map<UUID, PreDeathSnapshot> preDeath = new ConcurrentHashMap<>();
+    private final LongSupplier clock;
+
+    private record PreDeathSnapshot(String nbt, long takenAt) {
+    }
+
     public EntityDeathListener(Recorder recorder, RecordingSupport support,
             Set<String> enabledEvents, Executor serializer) {
+        this(recorder, support, enabledEvents, serializer, System::nanoTime);
+    }
+
+    EntityDeathListener(Recorder recorder, RecordingSupport support,
+            Set<String> enabledEvents, Executor serializer, LongSupplier clock) {
         this.recorder = recorder;
         this.support = support;
         this.enabledEvents = enabledEvents;
         this.serializer = serializer;
+        this.clock = clock;
     }
 
     @Override
     public Set<String> events() {
         return Set.of("death", "drop", "kill", "mob-kill");
+    }
+
+    /**
+     * Snapshots an entity on the hit that will kill it (#381). MONITOR sees
+     * the final damage after every other plugin; {@code /kill}, the void,
+     * {@code /damage} and explosions all arrive here as damage events too.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onLethalDamage(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof LivingEntity victim)
+                || !enabledEvents.contains("death")
+                || !resurrectable(victim)
+                || event.getFinalDamage() < victim.getHealth()) {
+            return;
+        }
+        String nbt = serializeEntity(victim, false);
+        if (nbt == null) {
+            return;
+        }
+        long now = clock.getAsLong();
+        if (preDeath.size() >= SNAPSHOT_PURGE_SIZE) {
+            preDeath.values().removeIf(entry -> now - entry.takenAt() > SNAPSHOT_TTL_NANOS);
+        }
+        preDeath.put(victim.getUniqueId(), new PreDeathSnapshot(nbt, now));
+    }
+
+    /** Players and hostile mobs are never resurrected (#284), so they are never snapshotted. */
+    static boolean resurrectable(LivingEntity entity) {
+        return !(entity instanceof Player) && !(entity instanceof Monster) && !(entity instanceof Boss);
+    }
+
+    /**
+     * The snapshot a death record carries: the pre-death one when the lethal
+     * hit was seen, else (a plugin zeroing health, say) a forced serialize of
+     * the dying entity, whose zero health the rollback engine restores.
+     */
+    private String deathSnapshot(LivingEntity victim) {
+        PreDeathSnapshot taken = preDeath.remove(victim.getUniqueId());
+        if (!resurrectable(victim)) {
+            return null;
+        }
+        if (taken != null && clock.getAsLong() - taken.takenAt() <= SNAPSHOT_TTL_NANOS) {
+            return taken.nbt();
+        }
+        return serializeEntity(victim, true);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -130,12 +207,11 @@ public final class EntityDeathListener implements RecordingListener {
                 ? support.playerSource(p)
                 : support.entitySource(victimId, victimType);
 
-        // Entity NBT is rollbackable; serialize at event time on the main
-        // thread — NMS reads aren't thread-safe and the victim is gone once the
-        // event returns (#129).
-        String nbt = serializeEntity(victim);
-
         if (enabledEvents.contains("death")) {
+            // Entity NBT is rollbackable; taken on the main thread - NMS
+            // reads aren't thread-safe and the victim is gone once the event
+            // returns (#129) - preferably before the lethal hit (#381).
+            String nbt = deathSnapshot(victim);
             RecordContext deathCtx = support.context(deathOrigin, victimSource, location);
             recorder.record(EntityDeathRecord.of(deathCtx, deathTarget, victimType, victimId,
                     killerType, damageCause, nbt));
@@ -193,9 +269,11 @@ public final class EntityDeathListener implements RecordingListener {
         }
     }
 
-    private static String serializeEntity(LivingEntity entity) {
+    private static String serializeEntity(LivingEntity entity, boolean dying) {
         try {
-            byte[] bytes = Bukkit.getUnsafe().serializeEntity(entity);
+            byte[] bytes = dying
+                    ? Bukkit.getUnsafe().serializeEntity(entity, EntitySerializationFlag.FORCE)
+                    : Bukkit.getUnsafe().serializeEntity(entity);
             return Base64.getEncoder().encodeToString(bytes);
         } catch (Throwable thrown) {
             return null;

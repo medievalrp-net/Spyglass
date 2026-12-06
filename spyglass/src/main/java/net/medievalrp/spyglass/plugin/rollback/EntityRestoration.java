@@ -5,6 +5,8 @@ import java.util.UUID;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
@@ -22,6 +24,7 @@ import org.jetbrains.annotations.ApiStatus;
  *       (#294) still finds it for undo and refuses to restore it twice.</li>
  *   <li>Nonliving types are snapshot-only: a by-type painting or frame would
  *       be random and unattached, so without a usable snapshot they skip.</li>
+ *   <li>A living snapshot is cleared of whatever was killing it.</li>
  * </ul>
  */
 @ApiStatus.Internal
@@ -84,10 +87,40 @@ final class EntityRestoration {
         }
     }
 
-    /** Readies a detached, freshly deserialized entity for spawnAt. */
+    /**
+     * Readies a detached, freshly deserialized entity for spawnAt: tags it
+     * with the original id and, for a living entity, clears what killed it.
+     * A pre-death snapshot (#381) holds the health before the lethal hit but
+     * also the burning, fall distance, drowning or freezing that caused it;
+     * a snapshot forced out of a dying entity holds zero health. Either way
+     * the copy must not die again on its first tick.
+     */
     static void prepare(Entity entity, UUID original) {
         if (original != null) {
             markRestored(entity, original);
         }
+        if (!(entity instanceof LivingEntity living)) {
+            return;
+        }
+        living.setFireTicks(0);
+        living.setFallDistance(0f);
+        living.setFreezeTicks(0);
+        living.setRemainingAir(living.getMaximumAir());
+        if (living.getHealth() <= 0.0) {
+            living.setHealth(maxHealth(living));
+        }
+    }
+
+    // Any positive health brings it back alive; full health when the
+    // attribute registry answers (it does not outside a running server).
+    static double maxHealth(LivingEntity living) {
+        double max = 0.0;
+        try {
+            AttributeInstance attribute = living.getAttribute(Attribute.MAX_HEALTH);
+            max = attribute == null ? 0.0 : attribute.getValue();
+        } catch (Throwable ignored) {
+            // fall through to the minimum
+        }
+        return max > 0.0 ? max : 1.0;
     }
 }

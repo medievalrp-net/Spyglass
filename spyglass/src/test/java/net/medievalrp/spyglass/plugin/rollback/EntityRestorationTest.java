@@ -124,6 +124,50 @@ class EntityRestorationTest {
                 new RollbackEffect.EntitySpawn(AT, "painting", SNAPSHOT, original.toString()));
     }
 
+    @Test
+    void aResurrectedAnimalComesBackAliveAndNoLongerBurningFallingOrDrowning() {
+        UUID original = UUID.randomUUID();
+        org.bukkit.entity.LivingEntity horse = mock(org.bukkit.entity.LivingEntity.class);
+        UUID fresh = UUID.randomUUID();
+        when(horse.getUniqueId()).thenReturn(fresh);
+        PersistentDataContainer pdc = mock(PersistentDataContainer.class);
+        when(horse.getPersistentDataContainer()).thenReturn(pdc);
+        when(horse.getLocation()).thenReturn(new Location(world, 4.5, 65, 1.5));
+        when(horse.spawnAt(any(), any())).thenReturn(true);
+        when(horse.getHealth()).thenReturn(0.0); // forced snapshot of a dying entity
+        when(horse.getMaximumAir()).thenReturn(300);
+        when(unsafe.deserializeEntity(any(), any(), anyBoolean(), anyBoolean())).thenReturn(horse);
+
+        RollbackResult result = apply(new RollbackEngine(),
+                new RollbackEffect.EntitySpawn(AT, "horse", SNAPSHOT, original.toString()));
+
+        assertThat(result).isInstanceOf(RollbackResult.Applied.class);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(horse);
+        order.verify(horse).setHealth(org.mockito.ArgumentMatchers.doubleThat(health -> health > 0.0));
+        order.verify(horse).spawnAt(any(), any());
+        verify(horse).setFireTicks(0);
+        verify(horse).setFallDistance(0f);
+        verify(horse).setFreezeTicks(0);
+        verify(horse).setRemainingAir(300);
+        assertThat(((RollbackResult.Applied) result).inverseEffect()).isEqualTo(
+                new RollbackEffect.EntityRemove(AT, "horse", fresh.toString()));
+    }
+
+    @Test
+    void aPreDeathSnapshotKeepsItsRecordedHealth() {
+        org.bukkit.entity.LivingEntity horse = mock(org.bukkit.entity.LivingEntity.class);
+        when(horse.getUniqueId()).thenReturn(UUID.randomUUID());
+        when(horse.getPersistentDataContainer()).thenReturn(mock(PersistentDataContainer.class));
+        when(horse.getLocation()).thenReturn(new Location(world, 4.5, 65, 1.5));
+        when(horse.spawnAt(any(), any())).thenReturn(true);
+        when(horse.getHealth()).thenReturn(12.0);
+        when(unsafe.deserializeEntity(any(), any(), anyBoolean(), anyBoolean())).thenReturn(horse);
+
+        apply(new RollbackEngine(), new RollbackEffect.EntitySpawn(AT, "horse", SNAPSHOT, UUID.randomUUID().toString()));
+
+        verify(horse, never()).setHealth(anyDouble());
+    }
+
     private static String reason(RollbackResult result) {
         assertThat(result).isInstanceOf(RollbackResult.Skipped.class);
         return ((RollbackReason.NotSupported) ((RollbackResult.Skipped) result).reason()).detail();

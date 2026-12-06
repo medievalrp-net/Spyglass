@@ -97,6 +97,8 @@ If a player killed it, bring it back:
 /sg rollback a:death e:wolf t:1d r:50 --entities
 ```
 
+It comes back as it was just before the killing blow: name, owner, colour or variant, age, saddle, armour and anything it carried. Deaths logged by older Spyglass versions have no such snapshot, so those come back as a plain animal of the same kind. Hostile mobs never come back. `/sg undo` removes the restored animal again.
+
 ## Who took down a painting or item frame
 
 ```
