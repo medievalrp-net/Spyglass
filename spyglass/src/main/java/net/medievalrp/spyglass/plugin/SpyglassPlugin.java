@@ -211,6 +211,8 @@ public final class SpyglassPlugin extends JavaPlugin {
      * nothing in flight is lost (see onDisable).
      */
     private DeferredSerializer deferredSerializer;
+    /** Piston move coalescer (#384); flushed in onDisable before the serializer drains. */
+    private net.medievalrp.spyglass.plugin.listener.environment.PistonListener pistonListener;
     private volatile SpyglassConfig config;
     private Metrics metrics;
     private WorldEditSubscriber worldEditSubscriber;
@@ -477,6 +479,18 @@ public final class SpyglassPlugin extends JavaPlugin {
                 new BrushListener(recorder, support, delayedTracker),
                 new VaultListener(recorder, support, delayedTracker)));
         if (CraftBookSignListener.isCraftBookEnabled()) listeners.add(new CraftBookSignListener(recorder, support));
+        // Mob and player-tool block changes (#377).
+        listeners.add(new net.medievalrp.spyglass.plugin.listener.entity.EntityBlockChangeListener(
+                recorder, support, deferredSerializer, enabledEvents));
+        // Sign edits (#378).
+        listeners.add(new net.medievalrp.spyglass.plugin.listener.block.SignEditListener(recorder, support));
+        // Blocks destroyed by water and lava flow (#380).
+        listeners.add(new net.medievalrp.spyglass.plugin.listener.environment.FluidFlowListener(
+                recorder, support, deferredSerializer));
+        // Piston moves, coalesced and capped per chunk (#384).
+        pistonListener = new net.medievalrp.spyglass.plugin.listener.environment.PistonListener(
+                recorder, support, deferredSerializer, enabledEvents, () -> config.pistons());
+        listeners.add(pistonListener);
         for (RecordingListener listener : listeners) {
             if (listener.events().stream().anyMatch(enabledEvents::contains)) {
                 listener.register(this);
@@ -975,6 +989,16 @@ public final class SpyglassPlugin extends JavaPlugin {
             } catch (Exception ignored) {
             }
             playerSnapshotStore = null;
+        }
+        // #384: settle pending piston moves while the serializer and recorder
+        // still accept records.
+        if (pistonListener != null) {
+            try {
+                pistonListener.flushAll();
+            } catch (RuntimeException failure) {
+                getLogger().warning("Could not flush pending piston records: " + failure.getMessage());
+            }
+            pistonListener = null;
         }
         // Drain the off-thread serialization stage BEFORE the recorder,
         // so any in-flight snapshots (deferred item pickups) finish

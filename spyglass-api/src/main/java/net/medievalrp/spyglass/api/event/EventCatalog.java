@@ -146,6 +146,16 @@ public final class EventCatalog {
         // identity the per-block rolled-* entries are synthesized from
         // at search time (#22).
         m.put("rollback-op", RollbackOpRecord.class);
+        // A player rewriting a sign (#378): before/after snapshots carry the
+        // text of both sides, so rollback restores the old text.
+        m.put("sign-edit", BlockPlaceRecord.class);
+        // A block destroyed by flowing water or lava (#380).
+        m.put("flow", BlockBreakRecord.class);
+        // A cell whose block a piston moved or destroyed, coalesced so a
+        // clock nets to nothing (#384); piston-flood marks a chunk where the
+        // per-minute cap stopped piston logging.
+        m.put("piston", BlockPlaceRecord.class);
+        m.put("piston-flood", CustomRecord.class);
         TYPES = Map.copyOf(m);
     }
 

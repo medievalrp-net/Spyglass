@@ -6,8 +6,8 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 
 | Event | Logged when |
 | --- | --- |
-| `break` | A block is broken: by a player, explosion, fire, an entity, or because the block it was attached to broke |
-| `place` | A block is placed |
+| `break` | A block is broken: by a player, explosion, fire, an entity, or because the block it was attached to broke. Also mob changes such as an enderman taking a block, a sheep eating grass, a silverfish entering stone and trampled farmland or turtle eggs |
+| `place` | A block is placed, by a player or a mob (an enderman setting a block down). Also blocks a player changes with an item: stripped logs, tilled farmland, paths, waxed or scraped copper |
 | `decay` / `form` / `grow` | Leaves decay, blocks form (ice, concrete, cobblestone...), crops and trees grow |
 | `ignite` | A fire starts. Later burned blocks link back to it |
 | `bucket-empty` / `bucket-fill` | Water, lava and other fluids are poured or scooped with a bucket |
@@ -22,6 +22,10 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 | `hanging-place` / `hanging-break` | A painting, item frame or glow item frame is hung or taken down: by a player, an explosion, a projectile, or because the block behind it was removed. The item inside a frame is logged separately as `entity-deposit` / `entity-withdraw` |
 | `sulfur-ignite` / `sulfur-content` / `sulfur-growth` / `sulfur-bucket` | Sulfur blocks are ignited, change contents, grow or are bucketed |
 | `age-lock` | A block's age lock changes |
+| `sign-edit` | A player writes or changes a sign's text. Keeps the old and new text, so a rollback puts the old text back |
+| `flow` | Flowing water or lava washes away a block (torches, redstone, crops, flowers, carpet...). Logged as the player who poured the source with a bucket when Spyglass can trace it, otherwise as `water` or `lava` |
+| `piston` | A piston moves or destroys blocks. Logged a few seconds after the pistons stop, and only if the blocks really ended up somewhere else, so a running piston clock logs nothing. See [piston settings](configuration.md#pistons) |
+| `piston-flood` | Piston logging was paused in a chunk for a minute because it changed more blocks than `chunk-cap` (a flying machine, for example) |
 
 ## Containers and items
 

@@ -25,7 +25,20 @@ public record SpyglassConfig(
         Analytics analytics,
         Commands commands,
         WorldEdit worldedit,
-        Snapshot snapshot) {
+        Snapshot snapshot,
+        Pistons pistons) {
+
+    /**
+     * Pre-#384 shape, kept so callers that build a config by hand need no
+     * change: piston logging settings default.
+     */
+    public SpyglassConfig(Database database, Storage storage, Defaults defaults, Limits limits,
+            Map<String, EventSettings> events, java.util.List<String> commandRedact, Tool tool,
+            Server server, Metrics metrics, Analytics analytics, Commands commands,
+            WorldEdit worldedit, Snapshot snapshot) {
+        this(database, storage, defaults, limits, events, commandRedact, tool, server, metrics,
+                analytics, commands, worldedit, snapshot, Pistons.DEFAULT);
+    }
 
     /**
      * Default heads for {@code events.command.redact} (#47): the common
@@ -249,7 +262,31 @@ public record SpyglassConfig(
                 // only gate hand place/break - flipping those does nothing
                 // to a WorldEdit op.
                 new WorldEdit(root.node("worldedit", "enabled").getBoolean(true)),
-                parseSnapshot(root));
+                parseSnapshot(root),
+                parsePistons(root));
+    }
+
+    /**
+     * Piston logging knobs (#384), read from the {@code events.piston} entry
+     * next to its toggle: {@code chunk-cap} (piston records per chunk per
+     * minute; 0 = no cap) and {@code quiet} (how long a touched cell must go
+     * untouched before it is compared and recorded). Absent keys default; a
+     * malformed {@code quiet} falls back to the default rather than failing
+     * config load, and is floored at one second.
+     */
+    static Pistons parsePistons(ConfigurationNode root) {
+        ConfigurationNode node = root.node("events", "piston");
+        int chunkCap = node.node("chunk-cap").getInt(Pistons.DEFAULT.chunkCap());
+        Duration quiet;
+        try {
+            quiet = Duration.parse(node.node("quiet").getString(Pistons.DEFAULT.quiet().compact()));
+        } catch (RuntimeException malformed) {
+            quiet = Pistons.DEFAULT.quiet();
+        }
+        if (quiet.seconds() < 1L) {
+            quiet = Duration.parse("1s");
+        }
+        return new Pistons(chunkCap, quiet);
     }
 
     /**
@@ -637,6 +674,19 @@ public record SpyglassConfig(
      * Bukkit hand-place/break listeners and have no effect on a WorldEdit op.
      */
     public record WorldEdit(boolean enabled) {
+    }
+
+    /**
+     * Piston logging (#384): at most {@code chunkCap} piston records per chunk
+     * per minute (0 or less = no cap), and a touched cell is settled once no
+     * piston has touched it for {@code quiet}.
+     */
+    public record Pistons(int chunkCap, Duration quiet) {
+        public static final Pistons DEFAULT = new Pistons(100, Duration.parse("5s"));
+
+        public Pistons {
+            quiet = quiet == null ? Duration.parse("5s") : quiet;
+        }
     }
 
     public record Server(String name) {
