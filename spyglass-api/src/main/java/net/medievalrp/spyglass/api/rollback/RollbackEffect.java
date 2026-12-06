@@ -32,11 +32,11 @@ public sealed interface RollbackEffect permits
     }
 
     /**
-     * Resurrect a dead entity. {@code originalEntityId} is the id the
-     * entity had when it died; spawning almost always mints a fresh
-     * uuid (Paper refuses to serialize dying entities, so the NBT path
-     * rarely runs), and the (original, fresh) pair is what lets a later
-     * undo find and remove the resurrected copy (#294).
+     * Resurrect a dead entity, or re-place a removed decoration. {@code
+     * originalEntityId} is the id the entity had when it was recorded; the
+     * restored copy may carry a fresh uuid (a by-type spawn always does),
+     * and the (original, fresh) pair is what lets a later undo find and
+     * remove the restored copy (#294).
      */
     record EntitySpawn(BlockLocation location, String entityType, String serializedEntity,
                        String originalEntityId) implements RollbackEffect {

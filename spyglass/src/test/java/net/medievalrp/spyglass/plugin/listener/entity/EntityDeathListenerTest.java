@@ -1,11 +1,17 @@
 package net.medievalrp.spyglass.plugin.listener.entity;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.papermc.paper.entity.EntitySerializationFlag;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -18,8 +24,10 @@ import net.medievalrp.spyglass.api.util.Duration;
 import net.medievalrp.spyglass.plugin.listener.RecordingSupport;
 import net.medievalrp.spyglass.plugin.pipeline.AsyncRecorder;
 import net.medievalrp.spyglass.plugin.pipeline.Recorder;
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.UnsafeValues;
 import org.bukkit.World;
 import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
@@ -30,6 +38,7 @@ import org.bukkit.event.entity.EntityDeathEvent;
 import org.bukkit.inventory.ItemStack;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 class EntityDeathListenerTest {
 
@@ -203,6 +212,142 @@ class EntityDeathListenerTest {
                 assertThat(r.source().playerName()).isEqualTo("Bob"));
         assertThat(((ItemDropRecord) drops.get(0)).target()).isEqualTo("DIAMOND");
         assertThat(((ItemDropRecord) drops.get(1)).target()).isEqualTo("IRON_INGOT");
+    }
+
+    // -- #381: snapshot taken on the lethal hit, while the entity lives --
+
+    private static final byte[] ALIVE_NBT = {1, 1, 1};
+    private static final byte[] FORCED_NBT = {2, 2, 2};
+
+    private UnsafeValues unsafeFor(LivingEntity victim) {
+        UnsafeValues unsafe = mock(UnsafeValues.class);
+        when(unsafe.serializeEntity(victim)).thenReturn(ALIVE_NBT);
+        when(unsafe.serializeEntity(eq(victim), any(EntitySerializationFlag.class))).thenReturn(FORCED_NBT);
+        return unsafe;
+    }
+
+    private static EntityDamageEvent hit(LivingEntity victim, double finalDamage) {
+        EntityDamageEvent event = mock(EntityDamageEvent.class);
+        when(event.getEntity()).thenReturn(victim);
+        when(event.getFinalDamage()).thenReturn(finalDamage);
+        return event;
+    }
+
+    private EntityDeathRecord killedByAlice(EntityDeathListener listener, LivingEntity victim) {
+        Player alice = mockPlayer(ALICE, "Alice");
+        when(victim.getKiller()).thenReturn(alice);
+        stubDamageByEntity(victim, alice, EntityDamageEvent.DamageCause.ENTITY_ATTACK, 30.0);
+        listener.onEntityDeath(mockDeath(victim));
+        return (EntityDeathRecord) findEvent("death");
+    }
+
+    @Test
+    void lethalHitSnapshotIsCarriedByTheDeathRecord() {
+        LivingEntity horse = mockLiving(VICTIM, EntityType.HORSE);
+        when(horse.getHealth()).thenReturn(20.0);
+        UnsafeValues unsafe = unsafeFor(horse);
+        EntityDeathListener listener = new EntityDeathListener(recorder, support, ALL, INLINE);
+
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::getUnsafe).thenReturn(unsafe);
+            listener.onLethalDamage(hit(horse, 5.0));
+            verify(unsafe, never()).serializeEntity(horse);
+            listener.onLethalDamage(hit(horse, 30.0));
+            EntityDeathRecord death = killedByAlice(listener, horse);
+
+            assertThat(death.entityNbt()).isEqualTo(Base64.getEncoder().encodeToString(ALIVE_NBT));
+            verify(unsafe).serializeEntity(horse);
+            verify(unsafe, never()).serializeEntity(eq(horse), any(EntitySerializationFlag.class));
+            assertThat(death.rollbackEffect()).isEqualTo(new net.medievalrp.spyglass.api.rollback.RollbackEffect
+                    .EntitySpawn(death.location(), "horse", death.entityNbt(), VICTIM.toString()));
+        }
+    }
+
+    @Test
+    void deathWithoutASeenLethalHitForcesASnapshotOfTheDyingEntity() {
+        LivingEntity horse = mockLiving(VICTIM, EntityType.HORSE);
+        UnsafeValues unsafe = unsafeFor(horse);
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::getUnsafe).thenReturn(unsafe);
+            EntityDeathRecord death = killedByAlice(new EntityDeathListener(recorder, support, ALL, INLINE), horse);
+            assertThat(death.entityNbt()).isEqualTo(Base64.getEncoder().encodeToString(FORCED_NBT));
+        }
+    }
+
+    @Test
+    void staleSnapshotFromASurvivedHitIsNotUsed() {
+        LivingEntity horse = mockLiving(VICTIM, EntityType.HORSE);
+        when(horse.getHealth()).thenReturn(4.0);
+        UnsafeValues unsafe = unsafeFor(horse);
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong();
+        EntityDeathListener listener = new EntityDeathListener(recorder, support, ALL, INLINE, clock::get);
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::getUnsafe).thenReturn(unsafe);
+            listener.onLethalDamage(hit(horse, 10.0)); // a totem saved it
+            clock.addAndGet(EntityDeathListener.SNAPSHOT_TTL_NANOS + 1);
+            EntityDeathRecord death = killedByAlice(listener, horse);
+            assertThat(death.entityNbt()).isEqualTo(Base64.getEncoder().encodeToString(FORCED_NBT));
+        }
+    }
+
+    @Test
+    void playersAndHostileMobsAreNeverSnapshotted() {
+        org.bukkit.entity.Zombie zombie = mock(org.bukkit.entity.Zombie.class);
+        when(zombie.getUniqueId()).thenReturn(VICTIM);
+        when(zombie.getType()).thenReturn(EntityType.ZOMBIE);
+        stubLocation(zombie);
+        when(zombie.getHealth()).thenReturn(2.0);
+        Player bob = mockPlayer(BOB, "Bob");
+        when(bob.getHealth()).thenReturn(2.0);
+        UnsafeValues unsafe = mock(UnsafeValues.class);
+        EntityDeathListener listener = new EntityDeathListener(recorder, support, ALL, INLINE);
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::getUnsafe).thenReturn(unsafe);
+            listener.onLethalDamage(hit(zombie, 20.0));
+            listener.onLethalDamage(hit(bob, 20.0));
+            EntityDeathRecord death = killedByAlice(listener, zombie);
+            assertThat(death.entityNbt()).isNull();
+        }
+        org.mockito.Mockito.verifyNoInteractions(unsafe);
+    }
+
+    @Test
+    void noSnapshotWorkWhenDeathIsNotLogged() {
+        LivingEntity horse = mockLiving(VICTIM, EntityType.HORSE);
+        when(horse.getHealth()).thenReturn(1.0);
+        UnsafeValues unsafe = unsafeFor(horse);
+        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
+            bukkit.when(Bukkit::getUnsafe).thenReturn(unsafe);
+            EntityDeathListener listener = new EntityDeathListener(recorder, support, Set.of("drop"), INLINE);
+            listener.onLethalDamage(hit(horse, 20.0));
+            listener.onEntityDeath(mockDeath(horse));
+        }
+        org.mockito.Mockito.verifyNoInteractions(unsafe);
+    }
+
+    // -- #389: equipment rides on getDrops() --
+
+    @Test
+    void saddleAndHorseArmorInTheDeathDropsAreRecordedOnceEach() {
+        // On this Paper line every death-time drop - loot table, mob
+        // equipment slots (saddle, body armour) and a horse's inventory -
+        // goes through Entity.spawnAtLocation while LivingEntity
+        // deathDropItems is collecting, so it is in getDrops() before the
+        // event fires. One record per entry, nothing else.
+        LivingEntity horse = mockLiving(VICTIM, EntityType.HORSE);
+        EntityDamageEvent fall = mock(EntityDamageEvent.class);
+        when(fall.getCause()).thenReturn(EntityDamageEvent.DamageCause.FALL);
+        when(horse.getLastDamageCause()).thenReturn(fall);
+        EntityDeathEvent event = mockDeath(horse);
+        List<ItemStack> drops = List.of(mockStack(Material.LEATHER, 1),
+                mockStack(Material.SADDLE, 1), mockStack(Material.IRON_HORSE_ARMOR, 1));
+        when(event.getDrops()).thenReturn(drops);
+
+        new EntityDeathListener(recorder, support, ALL, INLINE).onEntityDeath(event);
+
+        assertThat(recorder.records.stream().filter(r -> r.event().equals("drop"))
+                .map(r -> ((ItemDropRecord) r).target()).toList())
+                .containsExactly("LEATHER", "SADDLE", "IRON_HORSE_ARMOR");
     }
 
     private EventRecord findEvent(String name) {

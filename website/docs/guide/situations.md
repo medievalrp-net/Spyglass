@@ -97,6 +97,22 @@ If a player killed it, bring it back:
 /sg rollback a:death e:wolf t:1d r:50 --entities
 ```
 
+It comes back as it was just before the killing blow: name, owner, colour or variant, age, saddle, armour and anything it carried. Deaths logged by older Spyglass versions have no such snapshot, so those come back as a plain animal of the same kind. Hostile mobs never come back. `/sg undo` removes the restored animal again.
+
+## Who took down a painting or item frame
+
+```
+/sg search a:hanging-break t:1d r:20
+```
+
+Narrow it with `e:painting`, `e:item_frame` or `e:glow_item_frame`. Frames and paintings that fell because someone broke the wall behind them are credited to that player. To hang them back, with the same art, facing and framed item:
+
+```
+/sg rollback a:hanging-break t:1d r:20 --entities
+```
+
+Without `--entities` the rollback leaves paintings and frames alone.
+
 ## Read a player's chat
 
 ```

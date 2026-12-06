@@ -97,6 +97,10 @@ public final class EventCatalog {
         m.put("named", EntityNameRecord.class);
         m.put("cushion-place", EntityLifecycleRecord.class);
         m.put("cushion-break", EntityLifecycleRecord.class);
+        // Paintings and (glow) item frames (#379); same record shape as the
+        // cushion pair, so every backend already persists the snapshot.
+        m.put("hanging-place", EntityLifecycleRecord.class);
+        m.put("hanging-break", EntityLifecycleRecord.class);
         m.put("sulfur-ignite", CustomRecord.class);
         m.put("sulfur-content", CustomRecord.class);
         m.put("sulfur-growth", CustomRecord.class);
