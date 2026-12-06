@@ -477,6 +477,8 @@ public final class SpyglassPlugin extends JavaPlugin {
         // Mob and player-tool block changes (#377).
         listeners.add(new net.medievalrp.spyglass.plugin.listener.entity.EntityBlockChangeListener(
                 recorder, support, deferredSerializer, enabledEvents));
+        // Sign edits (#378).
+        listeners.add(new net.medievalrp.spyglass.plugin.listener.block.SignEditListener(recorder, support));
         for (RecordingListener listener : listeners) {
             if (listener.events().stream().anyMatch(enabledEvents::contains)) {
                 listener.register(this);

@@ -142,6 +142,9 @@ public final class EventCatalog {
         // identity the per-block rolled-* entries are synthesized from
         // at search time (#22).
         m.put("rollback-op", RollbackOpRecord.class);
+        // A player rewriting a sign (#378): before/after snapshots carry the
+        // text of both sides, so rollback restores the old text.
+        m.put("sign-edit", BlockPlaceRecord.class);
         TYPES = Map.copyOf(m);
     }
 

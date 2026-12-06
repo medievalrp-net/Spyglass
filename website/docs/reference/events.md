@@ -21,6 +21,7 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 | `cushion-place` / `cushion-break` | A cushion is placed or removed |
 | `sulfur-ignite` / `sulfur-content` / `sulfur-growth` / `sulfur-bucket` | Sulfur blocks are ignited, change contents, grow or are bucketed |
 | `age-lock` | A block's age lock changes |
+| `sign-edit` | A player writes or changes a sign's text. Keeps the old and new text, so a rollback puts the old text back |
 
 ## Containers and items
 
