@@ -753,7 +753,8 @@ public final class RollbackEngine {
                             continue;
                         }
                         BlockData bd =
-                                blockDataFor(replacement.blockData());
+                                blockDataFor(TileStateConsistency.reconcile(
+                                        replacement.blockData(), replacement));
                         forceWriteCell(chunkCtx, world, loc.x(), loc.y(), loc.z(), bd);
                         // Palette writes skip the block-entity lifecycle;
                         // register the tile entity the new state needs so
@@ -1063,7 +1064,8 @@ public final class RollbackEngine {
             }
             BlockData bd;
             try {
-                bd = blockDataFor(effect.replacement().blockData());
+                bd = blockDataFor(TileStateConsistency.reconcile(
+                        effect.replacement().blockData(), effect.replacement()));
             } catch (RuntimeException thrown) {
                 bd = null;
             }
@@ -1604,7 +1606,7 @@ public final class RollbackEngine {
             int z = cols.z(idx);
             BlockData bd;
             try {
-                bd = blockDataFor(cols.replData(idx));
+                bd = blockDataFor(TileStateConsistency.reconcile(cols.replData(idx)));
             } catch (RuntimeException thrown) {
                 bd = null;
             }
@@ -1644,7 +1646,7 @@ public final class RollbackEngine {
             int z = cols.z(idx);
             BlockData bd;
             try {
-                bd = blockDataFor(cols.replData(idx));
+                bd = blockDataFor(TileStateConsistency.reconcile(cols.replData(idx)));
             } catch (RuntimeException thrown) {
                 bd = null;
             }
@@ -2330,7 +2332,8 @@ public final class RollbackEngine {
     private void applySnapshot(Block block, BlockSnapshot snapshot) {
         block.setType(snapshot.material(), false);
         BlockState state = block.getState();
-        state.setBlockData(Bukkit.createBlockData(snapshot.blockData()));
+        state.setBlockData(Bukkit.createBlockData(
+                TileStateConsistency.reconcile(snapshot.blockData(), snapshot)));
         applyTilePayload(block, state, snapshot);
     }
 
