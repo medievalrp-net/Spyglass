@@ -195,9 +195,21 @@ void logCustomBreak(Player who, Block block) {
 
 `capture()` reads live world state, so it must run on the main thread. It
 picks up the tile-entity payload rollback needs: container contents, sign
-text, banner patterns, jukebox disc, decorated-pot sherds. Constructing a
-`BlockSnapshot` by hand instead is allowed but drops all of that, so a
-rollback restores the block without its contents.
+text, banner patterns, jukebox disc, decorated-pot sherds, and everything
+else in `tileData()`. Constructing a `BlockSnapshot` by hand instead is
+allowed but drops all of that, so a rollback restores the block without its
+contents.
+
+`tileData()` is the generic block-entity payload: a small versioned JSON
+object (`{"v":1, ...}`) built from Bukkit API values, never raw NBT, so it
+reads the same on every supported Minecraft version. It holds player-head
+profiles, spawner settings, lectern books, sign colour/glow/wax, campfire
+items, beacon effects, command-block commands, custom names, pending loot
+tables and the like; the `TileData` class documents the keys. It is `null`
+when a block has nothing beyond the typed fields, and on every record logged
+before the field existed. Treat it as opaque unless you need a specific key,
+and ignore keys you don't know. The older constructors still work and leave
+it `null`.
 
 For bulk work, split it across threads. `captureRaw()` does the live reads
 and clones on the tick; `finishCapture()` does the item serialization and
