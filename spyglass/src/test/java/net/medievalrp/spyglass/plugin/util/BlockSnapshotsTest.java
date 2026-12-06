@@ -83,6 +83,7 @@ class BlockSnapshotsTest {
         assertThat(r2.bannerPatterns()).isEmpty();
         assertThat(r2.potSherds()).isEmpty();
         assertThat(r2.jukeboxRecord()).isNull();
+        assertThat(r2.tileData()).isNull();
     }
 
     /**
@@ -145,6 +146,11 @@ class BlockSnapshotsTest {
         assertThat(BlockSnapshots.isDataBearing(mock(Banner.class))).isTrue();
         assertThat(BlockSnapshots.isDataBearing(mock(Jukebox.class))).isTrue();
         assertThat(BlockSnapshots.isDataBearing(mock(DecoratedPot.class))).isTrue();
+        // #383: the generic tileData payload's types must never fast-path.
+        assertThat(BlockSnapshots.isDataBearing(mock(org.bukkit.block.Skull.class))).isTrue();
+        assertThat(BlockSnapshots.isDataBearing(mock(org.bukkit.block.CreatureSpawner.class))).isTrue();
+        assertThat(BlockSnapshots.isDataBearing(mock(org.bukkit.block.Lectern.class))).isTrue();
+        assertThat(BlockSnapshots.isDataBearing(mock(org.bukkit.block.Campfire.class))).isTrue();
         assertThat(BlockSnapshots.isDataBearing(mock(BlockState.class)))
                 .as("a plain block state is not data-bearing")
                 .isFalse();

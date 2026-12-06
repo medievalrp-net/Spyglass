@@ -39,6 +39,23 @@ Without `--containers`, a rollback never places, replaces or empties a container
 
 Chat, commands, logins and other records that don't change the world are never touched.
 
+### What a restored block keeps
+
+A restored block comes back with the data its block entity held when it was logged, not as a blank copy:
+
+- Signs: text on both sides, dye colour, glowing text and wax.
+- Player heads: the owner and skin, and a note-block sound if one was set.
+- Spawners: the mob and the spawn settings (delays, count, ranges).
+- Lecterns: the book and the open page. Chiseled bookshelves, decorated pots and shelves: their items.
+- Banners: patterns. Jukeboxes: the disc. Decorated pots: sherds.
+- Campfires: the food cooking on them. Beacons: the chosen effects. Command blocks: the command.
+- Beehives: the remembered flower. Suspicious sand and gravel: the buried item. Crafters: disabled slots.
+- Custom names (a renamed chest or banner) and unopened loot tables.
+
+Not restored: the bees inside a beehive, a spawner's list of alternative mobs, trial spawners and vaults, and text formatting on signs (the words come back, colours and styles inside the text don't).
+
+Records logged by Spyglass 1.1.4 and earlier only kept container contents, sign text, banner patterns, jukebox discs and pot sherds, so blocks from those records come back without the rest. A lectern, chiseled bookshelf or jukebox from such a record comes back empty and shows as empty, rather than claiming a book or disc it doesn't have.
+
 ## Rollback overwrites what's there now
 
 Each block is set back to its recorded state, whatever is there now. That's what you want for griefing: if water, lava or fire spread into the area afterwards, the rollback still puts the original blocks back.

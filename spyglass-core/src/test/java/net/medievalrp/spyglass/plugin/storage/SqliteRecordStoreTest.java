@@ -280,6 +280,71 @@ class SqliteRecordStoreTest {
         assertThat(rawBlob(EventIds.sequenceOf(record.id()))).isNotEmpty();
     }
 
+    // ===== #383: generic block-entity payload ====================
+
+    private static BlockSnapshot lecternWithBook() {
+        return new BlockSnapshot(Material.LECTERN,
+                "minecraft:lectern[facing=north,has_book=true,powered=false]",
+                List.of(), List.of(), List.of(), List.of(), null, List.of(),
+                "{\"v\":1,\"items\":[{\"slot\":0,\"item\":\"Ym9vaw==\"}],\"page\":2}");
+    }
+
+    @Test
+    void tileDataBlockRoundTripsThroughBlobAndStreamsAsComplex() throws SQLException {
+        BlockBreakRecord record = breakAt(UUID.randomUUID(), "Alice", 3, 1,
+                lecternWithBook(), simple(Material.AIR, "minecraft:air"));
+        store.save(List.of(record));
+
+        assertThat(store.query(request(List.of())).records()).containsExactly(record);
+        assertThat(rawBlob(EventIds.sequenceOf(record.id())))
+                .as("a payload-only tile block can't reduce to columns")
+                .isNotEmpty();
+
+        CapturingSink rollback = new CapturingSink();
+        store.streamRollbackEffects(request(List.of()), null, 1000, true, rollback);
+        assertThat(rollback.blocks).as("must not take the palette fast path").isEmpty();
+        assertThat(rollback.complex).singleElement().satisfies(effect -> {
+            BlockSnapshot replacement = ((RollbackEffect.BlockReplace) effect).replacement();
+            assertThat(replacement.tileData()).isEqualTo(lecternWithBook().tileData());
+            assertThat(replacement.simple()).isFalse();
+        });
+    }
+
+    @Test
+    void legacyBlobWithoutTileDataKeyStillDecodes() throws SQLException {
+        // A sign row as written before #383: same blob shape, no tileData key.
+        BlockBreakRecord record = breakAt(UUID.randomUUID(), "Alice", 4, 1,
+                sign(), simple(Material.AIR, "minecraft:air"));
+        store.save(List.of(record));
+        long seq = EventIds.sequenceOf(record.id());
+
+        org.bson.BsonDocument doc = BlockSnapshotTileDataCodecTest.readBson(
+                BsonBlobs.encodeRecordBytes(record));
+        doc.getDocument("originalBlock").remove("tileData");
+        doc.getDocument("newBlock").remove("tileData");
+        java.util.zip.Deflater deflater = new java.util.zip.Deflater();
+        deflater.setInput(BlockSnapshotTileDataCodecTest.writeBson(doc));
+        deflater.finish();
+        java.io.ByteArrayOutputStream legacy = new java.io.ByteArrayOutputStream();
+        byte[] chunk = new byte[4096];
+        while (!deflater.finished()) {
+            legacy.write(chunk, 0, deflater.deflate(chunk));
+        }
+        deflater.end();
+        store.checkpoint();
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + store.databaseFile());
+             var ps = conn.prepareStatement("UPDATE records SET blob = ? WHERE seq = ?")) {
+            ps.setBytes(1, legacy.toByteArray());
+            ps.setLong(2, seq);
+            assertThat(ps.executeUpdate()).isEqualTo(1);
+        }
+
+        assertThat(store.query(request(List.of())).records()).singleElement().satisfies(read -> {
+            assertThat(read).isEqualTo(record);
+            assertThat(((BlockBreakRecord) read).originalBlock().tileData()).isNull();
+        });
+    }
+
     @Test
     void nonBlockEventsRoundTripThroughBlob() {
         BlockPlaceRecord place = new BlockPlaceRecord(EventIds.newId(), "place", BASE, BASE.plusSeconds(3600),
