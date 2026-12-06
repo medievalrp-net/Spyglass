@@ -96,6 +96,10 @@ If the server crashes during a rollback, the job shows up as resumable after the
 # A raided base: blocks plus the chests they broke and emptied
 /sg rollback p:griefer t:6h r:100 --containers
 
+# From the console or RCON: an area around a point, or between two corners
+/sg rollback p:griefer t:6h r:30@100,64,-200 w:world
+/sg rollback c:tnt t:1h box:80,50,-220,120,90,-180 w:world
+
 # Put back blocks broken inside your WorldEdit selection
 /sg rollback a:break t:1h -we
 

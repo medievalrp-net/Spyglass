@@ -44,11 +44,14 @@
 
 | Key | Also | Example | Matches |
 | --- | --- | --- | --- |
-| `r:` | `radius:` | `r:50` | Blocks around you. Default 250, max 500 |
+| `r:` | `radius:` | `r:50` · `r:50@100,64,-200` | Blocks around you, or around the `x,y,z` after `@`. Default 250, max 500 |
+| `box:` | | `box:0,60,0,40,90,40` | Every block between two corners `x1,y1,z1,x2,y2,z2`. Each side at most twice the max radius (1000 by default) |
 | `cr:` | `chunkradius:` | `cr:1` · `cr:2` | Whole chunks, top to bottom. `cr:1` is your chunk, `cr:2` is 3×3 |
 | `w:` | `world:` | `w:world_nether` | One world |
 | `trg:` | `target:` | `trg:100,64,200` · `trg:chest` | Coordinates `x,y,z` for exactly one block, or text in the record's target |
 | `srv:` | `server:` | `srv:survival` | One server, when several share a database |
+
+`r:N@x,y,z` and `box:` don't need your position, so they work from the console and RCON. They use the world from `w:`, and in-game default to your own world; from the console `w:` is required. `trg:x,y,z` without `w:` matches those coordinates in every world.
 
 ## When
 

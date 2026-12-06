@@ -43,7 +43,7 @@ Searches have two defaults, so a bare search stays fast:
 
 Time units: `s`, `m`, `h`, `d`, `w`, `mo`. You can combine them: `t:1d12h`.
 
-The console has no position, so its searches cover the whole server; narrow them with `w:` or `trg:`. Server owners can change both defaults in [`config.conf`](../reference/configuration.md#search-defaults).
+The console has no position, so its searches cover the whole server. Narrow them to an area with `r:<blocks>@<x>,<y>,<z> w:<world>` or `box:<x1>,<y1>,<z1>,<x2>,<y2>,<z2> w:<world>`, or to one block with `trg:x,y,z`. Server owners can change both defaults in [`config.conf`](../reference/configuration.md#search-defaults).
 
 ## Reading the results
 

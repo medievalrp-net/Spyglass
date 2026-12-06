@@ -167,7 +167,22 @@ public final class QueryStringParser {
                 if (h instanceof TimeParam) {
                     state.sawTime = true;
                 }
+                if (h instanceof BoxParam
+                        || (h instanceof RadiusParam && RadiusParam.hasExplicitCentre(value))) {
+                    state.worldlessArea = true;
+                }
             }
+        }
+        if (state.worldlessArea && !hasWorldBound(state.predicates)) {
+            // r:N@x,y,z and box: name coordinates but no world (#386): take
+            // it from w:, else the located sender's world. The console has
+            // neither, and the same coordinates in every world is never
+            // what an area rollback means.
+            if (senderLocation == null) {
+                throw new ParamParseException("r:<n>@x,y,z and box: need a world from the console"
+                        + " or RCON: add w:<world>.");
+            }
+            state.predicates.add(new QueryPredicate.Eq("location.worldId", senderLocation.worldId()));
         }
         List<QueryPredicate> predicates = state.predicates;
         EnumSet<Flag> flags = state.flags;
@@ -415,6 +430,26 @@ public final class QueryStringParser {
         boolean defaultRadiusSuppressed = false;
         boolean sawTime = false;
         boolean global = false;
+        boolean worldlessArea = false;
+    }
+
+    /** True when a top-level predicate (or a nested And) pins location.worldId. */
+    private static boolean hasWorldBound(List<QueryPredicate> predicates) {
+        for (QueryPredicate predicate : predicates) {
+            if (pinsWorld(predicate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean pinsWorld(QueryPredicate predicate) {
+        return switch (predicate) {
+            case QueryPredicate.Eq eq -> eq.field().equals("location.worldId");
+            case QueryPredicate.In in -> in.field().equals("location.worldId");
+            case QueryPredicate.And and -> and.predicates().stream().anyMatch(QueryStringParser::pinsWorld);
+            default -> false;
+        };
     }
 
     public static BlockLocation senderLocation(CommandSender sender) {

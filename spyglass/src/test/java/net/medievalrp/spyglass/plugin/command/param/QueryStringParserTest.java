@@ -301,6 +301,87 @@ class QueryStringParserTest {
      * radius/time predicate and the assertions count only the user's params.
      * {@code limits()} is still read unconditionally to build the context.
      */
+    // ---- #386: areas without a sender position ----
+
+    private static final UUID NETHER = UUID.fromString("33333333-3333-3333-3333-333333333333");
+
+    /** api with r:, box: and a w: that resolves without a server. */
+    private static SpyglassApi areaApi() {
+        SpyglassApi api = mock(SpyglassApi.class);
+        when(api.queryParam("r")).thenReturn(Optional.of(new RadiusParam()));
+        when(api.queryParam("box")).thenReturn(Optional.of(new BoxParam()));
+        when(api.queryParam("w")).thenReturn(Optional.of(new net.medievalrp.spyglass.api.param.QueryParamHandler() {
+            @Override
+            public java.util.List<String> aliases() {
+                return java.util.List.of("w", "world");
+            }
+
+            @Override
+            public QueryPredicate parse(String alias, String value, ParamContext context) {
+                return new QueryPredicate.Eq("location.worldId", NETHER);
+            }
+
+            @Override
+            public boolean suppressesDefaultRadius(String alias) {
+                return true;
+            }
+        }));
+        return api;
+    }
+
+    private static boolean pinsWorld(QueryRequest request, UUID world) {
+        return request.predicates().stream().anyMatch(p -> p instanceof QueryPredicate.Eq eq
+                && eq.field().equals("location.worldId") && eq.value().equals(world));
+    }
+
+    @Test
+    void consoleRadiusAroundACentreTakesTheWorldFromW() throws Exception {
+        QueryRequest request = new QueryStringParser(areaApi(), configNoDefaults())
+                .parse(null, "r:20@100,64,-200 w:world_nether", 0);
+
+        assertThat(request.predicates()).hasSize(2);
+        assertThat(pinsWorld(request, NETHER)).isTrue();
+    }
+
+    @Test
+    void consoleBoxTakesTheWorldFromWInEitherOrder() throws Exception {
+        QueryRequest request = new QueryStringParser(areaApi(), configNoDefaults())
+                .parse(null, "w:world_nether box:0,60,0,40,90,40", 0);
+
+        assertThat(pinsWorld(request, NETHER)).isTrue();
+    }
+
+    @Test
+    void consoleAreaWithoutAWorldIsRefused() {
+        assertThatThrownBy(() -> new QueryStringParser(areaApi(), configNoDefaults())
+                .parse(null, "box:0,60,0,40,90,40", 0))
+                .isInstanceOf(ParamParseException.class)
+                .hasMessageContaining("w:<world>");
+        assertThatThrownBy(() -> new QueryStringParser(areaApi(), configNoDefaults())
+                .parse(null, "r:20@0,64,0", 0))
+                .isInstanceOf(ParamParseException.class)
+                .hasMessageContaining("w:<world>");
+    }
+
+    @Test
+    void playerAreaDefaultsToThePlayersWorldButWWins() throws Exception {
+        UUID overworld = UUID.fromString("44444444-4444-4444-4444-444444444444");
+        org.bukkit.World world = mock(org.bukkit.World.class);
+        when(world.getUID()).thenReturn(overworld);
+        when(world.getName()).thenReturn("world");
+        org.bukkit.entity.Player player = mock(org.bukkit.entity.Player.class);
+        when(player.getLocation()).thenReturn(new org.bukkit.Location(world, 5, 64, 5));
+
+        QueryRequest own = new QueryStringParser(areaApi(), configNoDefaults())
+                .parse(player, "r:20@1000,64,1000", 0);
+        assertThat(pinsWorld(own, overworld)).isTrue();
+
+        QueryRequest other = new QueryStringParser(areaApi(), configNoDefaults())
+                .parse(player, "box:0,0,0,10,10,10 w:world_nether", 0);
+        assertThat(pinsWorld(other, NETHER)).isTrue();
+        assertThat(pinsWorld(other, overworld)).isFalse();
+    }
+
     private static SpyglassConfig configNoDefaults() {
         SpyglassConfig config = mock(SpyglassConfig.class);
         when(config.defaults()).thenReturn(new SpyglassConfig.Defaults(false, 0, null));
