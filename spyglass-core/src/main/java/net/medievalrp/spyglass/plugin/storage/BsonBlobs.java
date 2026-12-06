@@ -93,7 +93,7 @@ public final class BsonBlobs {
     /**
      * Serialize only the tile-entity portion of {@code value} —
      * containerItems, sign front/back, banner patterns, jukebox record,
-     * decorated-pot sherds. Returns {@code null} when every field is
+     * decorated-pot sherds, generic tileData. Returns {@code null} when every field is
      * empty/absent (the 99% case for plain blocks like stone, dirt,
      * air), so the CH column stays NULL and costs ~1 byte/row instead
      * of a 200-500 byte BSON BlockSnapshot blob. Material + blockData
@@ -133,6 +133,9 @@ public final class BsonBlobs {
         }
         if (!value.potSherds().isEmpty()) {
             document.append("potSherds", stringArray(value.potSherds()));
+        }
+        if (value.tileData() != null) {
+            document.append("tileData", new org.bson.BsonString(value.tileData()));
         }
         return toBase64(documentToBytes(document));
     }
@@ -187,8 +190,11 @@ public final class BsonBlobs {
         String jukeboxRecord = document.containsKey("jukeboxRecord")
                 ? document.getString("jukeboxRecord").getValue() : null;
         List<String> potSherds = readStringArray(document, "potSherds");
+        // Absent on rows written before the generic payload existed.
+        String tileData = document.containsKey("tileData") && document.get("tileData").isString()
+                ? document.getString("tileData").getValue() : null;
         return new BlockSnapshot(mat, blockData,
-                containerItems, signFront, signBack, bannerPatterns, jukeboxRecord, potSherds);
+                containerItems, signFront, signBack, bannerPatterns, jukeboxRecord, potSherds, tileData);
     }
 
     private static boolean hasNoExtras(BlockSnapshot value) {
@@ -197,7 +203,8 @@ public final class BsonBlobs {
                 && value.signBack().isEmpty()
                 && value.bannerPatterns().isEmpty()
                 && value.jukeboxRecord() == null
-                && value.potSherds().isEmpty();
+                && value.potSherds().isEmpty()
+                && value.tileData() == null;
     }
 
     private static BsonArray stringArray(List<String> values) {
