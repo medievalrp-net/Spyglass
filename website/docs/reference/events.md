@@ -19,6 +19,7 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 | `sculk` | A player triggers a sculk sensor or shrieker |
 | `straw-bed-consume` | A straw bed is consumed |
 | `cushion-place` / `cushion-break` | A cushion is placed or removed |
+| `hanging-place` / `hanging-break` | A painting, item frame or glow item frame is hung or taken down: by a player, an explosion, a projectile, or because the block behind it was removed. The item inside a frame is logged separately as `entity-deposit` / `entity-withdraw` |
 | `sulfur-ignite` / `sulfur-content` / `sulfur-growth` / `sulfur-bucket` | Sulfur blocks are ignited, change contents, grow or are bucketed |
 | `age-lock` | A block's age lock changes |
 
@@ -69,4 +70,4 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 
 ## What can be rolled back
 
-Rollbacks change **blocks** by default, **containers** with `--containers`, and **mobs players killed** with `--entities`. Chat, commands, logins, teleports, combat and other records are for searching only.
+Rollbacks change **blocks** by default, **containers** with `--containers`, and with `--entities` **mobs players killed** plus **cushions, paintings and item frames** (`cushion-*`, `hanging-*`). Chat, commands, logins, teleports, combat and other records are for searching only.

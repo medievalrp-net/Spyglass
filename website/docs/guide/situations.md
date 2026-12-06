@@ -97,6 +97,20 @@ If a player killed it, bring it back:
 /sg rollback a:death e:wolf t:1d r:50 --entities
 ```
 
+## Who took down a painting or item frame
+
+```
+/sg search a:hanging-break t:1d r:20
+```
+
+Narrow it with `e:painting`, `e:item_frame` or `e:glow_item_frame`. Frames and paintings that fell because someone broke the wall behind them are credited to that player. To hang them back, with the same art, facing and framed item:
+
+```
+/sg rollback a:hanging-break t:1d r:20 --entities
+```
+
+Without `--entities` the rollback leaves paintings and frames alone.
+
 ## Read a player's chat
 
 ```

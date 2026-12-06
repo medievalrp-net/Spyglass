@@ -33,7 +33,7 @@ By default a rollback restores **blocks**. Two flags add more:
 | Flag | Adds |
 | --- | --- |
 | `--containers` | Chests and other containers: placing back destroyed ones, overwriting live ones, and reverting items put in or taken out |
-| `--entities` | Animals and mobs players killed come back to life |
+| `--entities` | Animals and mobs players killed come back to life. Paintings, item frames and cushions that were taken down are hung back exactly as they were (art, facing, framed item, rotation), and ones that were put up are taken down |
 
 Without `--containers`, a rollback never places, replaces or empties a container, so chest contents are left alone.
 

@@ -2107,53 +2107,53 @@ public final class RollbackEngine {
             return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported(
                     "Hostile mobs are not resurrected."));
         }
-        if ("cushion".equalsIgnoreCase(effect.entityType()) && effect.originalEntityId() != null) {
-            UUID original = UUID.fromString(effect.originalEntityId());
+        // Exactly once (#379): the live original, the copy this job's alias
+        // map points at, or a copy an earlier job tagged with the original
+        // id all mean the entity is already back. A dying original (death
+        // animation still running) is not back; the copy then gets a fresh
+        // uuid because the old one is still registered.
+        UUID original = EntityRestoration.parseUuid(effect.originalEntityId());
+        boolean preserveUuid = true;
+        if (original != null) {
+            Entity existing = Bukkit.getEntity(original);
             UUID alias = entityAliases.get(original);
-            if (Bukkit.getEntity(original) != null || (alias != null && Bukkit.getEntity(alias) != null)) {
-                return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Cushion already exists."));
+            if ((existing != null && existing.isValid()) || (alias != null && Bukkit.getEntity(alias) != null)) {
+                return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Entity already exists."));
             }
-            var key = new org.bukkit.NamespacedKey("spyglass", "restored-entity-id");
-            for (Entity existing : world.get().getNearbyEntities(location, 2, 2, 2)) {
-                if (effect.originalEntityId().equals(existing.getPersistentDataContainer().get(key,
-                        org.bukkit.persistence.PersistentDataType.STRING))) {
-                    entityAliases.put(original, existing.getUniqueId());
-                    return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Cushion already restored."));
-                }
+            preserveUuid = existing == null;
+            Entity restored = EntityRestoration.findRestored(world.get(), location, original);
+            if (restored != null) {
+                entityAliases.put(original, restored.getUniqueId());
+                return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Entity already restored."));
             }
         }
-        // Full-NBT resurrection when a snapshot exists. In practice it
-        // rarely does: Paper's serializeEntity rejects dying entities,
-        // so death records ship with null NBT — hence the
-        // by-type fallback below rather than a skip.
+        // Decorations (cushions, paintings, item frames) only come back from
+        // their snapshot: a by-type copy would be random and unattached.
+        boolean snapshotOnly = EntityRestoration.isSnapshotOnly(effect.entityType());
         if (effect.serializedEntity() != null && !effect.serializedEntity().isBlank()) {
             try {
                 byte[] bytes = Base64.getDecoder().decode(effect.serializedEntity());
-                Entity entity = Bukkit.getUnsafe().deserializeEntity(bytes, world.get(), true, false);
+                // deserializeEntity returns a detached entity at its recorded
+                // position and facing; spawnAt is what adds it to the world.
+                Entity entity = Bukkit.getUnsafe().deserializeEntity(bytes, world.get(), preserveUuid, false);
                 if (entity != null) {
-                    if (!"cushion".equalsIgnoreCase(effect.entityType())) entity.teleport(location);
-                    else {
-                        // deserializeEntity creates a detached entity; it must explicitly enter the world.
-                        if (effect.originalEntityId() != null) entity.getPersistentDataContainer().set(
-                                new org.bukkit.NamespacedKey("spyglass", "restored-entity-id"),
-                                org.bukkit.persistence.PersistentDataType.STRING, effect.originalEntityId());
-                        if (!entity.spawnAt(entity.getLocation(), org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM)) {
-                            return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Cushion spawn was rejected."));
-                        }
-                        if (effect.originalEntityId() != null) entityAliases.put(UUID.fromString(effect.originalEntityId()), entity.getUniqueId());
+                    EntityRestoration.prepare(entity, original);
+                    if (!entity.spawnAt(entity.getLocation(), org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.CUSTOM)) {
+                        return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Entity spawn was rejected."));
                     }
+                    if (original != null) entityAliases.put(original, entity.getUniqueId());
                     RollbackEffect inverse = new RollbackEffect.EntityRemove(
                             effect.location(), effect.entityType(), entity.getUniqueId().toString());
                     return new RollbackResult.Applied(effect, inverse);
                 }
             } catch (Throwable thrown) {
-                if ("cushion".equalsIgnoreCase(effect.entityType())) LOGGER.log(Level.WARNING, "Cannot restore cushion snapshot", thrown);
-                // Version-brittle NBT (documented on EntityDeathRecord);
-                // fall through to the by-type spawn.
+                // Version-brittle NBT (documented on EntityDeathRecord); a
+                // living entity falls through to the by-type spawn.
+                if (snapshotOnly) LOGGER.log(Level.WARNING, "Cannot restore " + effect.entityType() + " snapshot", thrown);
             }
         }
-        if ("cushion".equalsIgnoreCase(effect.entityType())) {
-            return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Cushion snapshot could not be restored."));
+        if (snapshotOnly) {
+            return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Entity snapshot could not be restored."));
         }
         return spawnByType(effect, world.get(), location);
     }
@@ -2195,6 +2195,8 @@ public final class RollbackEngine {
                         "Entity type '" + effect.entityType() + "' is not spawnable."));
             }
             Entity entity = world.spawnEntity(location, type);
+            UUID original = EntityRestoration.parseUuid(effect.originalEntityId());
+            if (original != null) EntityRestoration.markRestored(entity, original);
             RollbackEffect inverse = new RollbackEffect.EntityRemove(
                     effect.location(), effect.entityType(), entity.getUniqueId().toString());
             return new RollbackResult.Applied(effect, inverse);
@@ -2226,31 +2228,28 @@ public final class RollbackEngine {
                 entity = Bukkit.getEntity(resurrected);
             }
         }
-        if (entity == null && "cushion".equalsIgnoreCase(effect.entityType())) {
+        if (entity == null) {
+            // A copy restored by an earlier job (no alias map in hand).
             var world = BlockLocations.resolveWorld(effect.location());
             if (world.isPresent()) {
                 var center = new Location(world.get(), effect.location().x() + .5, effect.location().y(), effect.location().z() + .5);
-                for (Entity candidate : world.get().getNearbyEntities(center, 2, 2, 2)) {
-                    if (effect.entityId().equals(candidate.getPersistentDataContainer().get(
-                            new org.bukkit.NamespacedKey("spyglass", "restored-entity-id"), org.bukkit.persistence.PersistentDataType.STRING))) {
-                        entity = candidate;
-                        break;
-                    }
-                }
+                entity = EntityRestoration.findRestored(world.get(), center, entityId);
             }
         }
         if (entity == null) {
             return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("Entity not found."));
         }
-        String originalId = effect.entityId();
+        String canonical = EntityRestoration.restoredId(entity);
+        String originalId = canonical != null ? canonical : effect.entityId();
+        // Snapshot before removing so the inverse (a redo) brings back this
+        // exact entity. Decorations have no by-type fallback, so they refuse
+        // to go without one; a living entity degrades to a by-type redo.
         String snapshot = null;
-        if ("cushion".equalsIgnoreCase(effect.entityType())) {
-            String canonical = entity.getPersistentDataContainer().get(new org.bukkit.NamespacedKey("spyglass", "restored-entity-id"),
-                    org.bukkit.persistence.PersistentDataType.STRING);
-            if (canonical != null) originalId = canonical;
-            try { snapshot = Base64.getEncoder().encodeToString(Bukkit.getUnsafe().serializeEntity(entity)); }
-            catch (RuntimeException ex) {
-                return new RollbackResult.Skipped(effect, new RollbackReason.Error("Cannot preserve cushion for undo: " + ex.getMessage()));
+        try {
+            snapshot = Base64.getEncoder().encodeToString(Bukkit.getUnsafe().serializeEntity(entity));
+        } catch (RuntimeException ex) {
+            if (EntityRestoration.isSnapshotOnly(effect.entityType())) {
+                return new RollbackResult.Skipped(effect, new RollbackReason.Error("Cannot preserve entity for undo: " + ex.getMessage()));
             }
         }
         entity.remove();

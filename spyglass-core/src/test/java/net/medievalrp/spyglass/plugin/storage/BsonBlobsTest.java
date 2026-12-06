@@ -27,7 +27,7 @@ class BsonBlobsTest {
                 net.medievalrp.spyglass.api.event.Origin.player(),
                 net.medievalrp.spyglass.api.event.Source.player(java.util.UUID.randomUUID(), "tester"),
                 new net.medievalrp.spyglass.api.util.BlockLocation(java.util.UUID.randomUUID(), "world", 1, 80, 2), "test");
-        for (String event : List.of("cushion-place", "cushion-break")) {
+        for (String event : List.of("cushion-place", "cushion-break", "hanging-place", "hanging-break")) {
             var record = net.medievalrp.spyglass.api.event.EntityLifecycleRecord.of(context, event,
                     "RED_CUSHION", "cushion", java.util.UUID.randomUUID(), "complete-serialized-state");
             assertThat(BsonBlobs.decodeRecordBytes(BsonBlobs.encodeRecordBytes(record))).isEqualTo(record);
