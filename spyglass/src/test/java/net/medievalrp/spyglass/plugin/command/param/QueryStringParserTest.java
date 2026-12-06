@@ -301,6 +301,17 @@ class QueryStringParserTest {
      * radius/time predicate and the assertions count only the user's params.
      * {@code limits()} is still read unconditionally to build the context.
      */
+    @Test
+    void withoutPlayerTermsKeepsAreaTimeAndFlags() {
+        assertThat(QueryStringParser.withoutPlayerTerms("p:griefer t:6h r:30@1,2,3 w:world -g"))
+                .isEqualTo("t:6h r:30@1,2,3 w:world -g");
+        assertThat(QueryStringParser.withoutPlayerTerms("griefer player:Bob ip:1.2.3.4 a:break"))
+                .isEqualTo("a:break");
+        assertThat(QueryStringParser.withoutPlayerTerms("p:x iname:\"flaming sword\""))
+                .isEqualTo("iname:\"flaming sword\"");
+        assertThat(QueryStringParser.withoutPlayerTerms("p:\"unterminated")).isNull();
+    }
+
     // ---- #386: areas without a sender position ----
 
     private static final UUID NETHER = UUID.fromString("33333333-3333-3333-3333-333333333333");

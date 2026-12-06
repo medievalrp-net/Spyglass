@@ -415,6 +415,7 @@ public final class SpyglassPlugin extends JavaPlugin {
                 new DependantBreakListener(recorder, support),
                 new BlockExplodeListener(recorder, support, this, deferredSerializer),
                 new EntityExplodeListener(recorder, support, deferredSerializer),
+                new net.medievalrp.spyglass.plugin.listener.environment.TntAttributionListener(this),
                 new BlockBurnListener(recorder, support, this),
                 new BlockPlaceListener(recorder, support, deferredSerializer),
                 new BlockMultiPlaceListener(recorder, support),

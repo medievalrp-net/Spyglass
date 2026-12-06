@@ -59,7 +59,22 @@ public final class PlayerSourceMetadata {
      * value doesn't parse as a UUID.
      */
     public static Attribution attributionOf(Block block, Plugin plugin) {
-        List<MetadataValue> values = block.getMetadata(KEY);
+        return attributionOf(block, KEY, plugin);
+    }
+
+    /** Tag {@code block} under {@code key} with a player UUID (#382: TNT loaders). */
+    public static void tag(Block block, String key, UUID playerId, Plugin plugin) {
+        block.setMetadata(key, new FixedMetadataValue(plugin, playerId.toString()));
+    }
+
+    /** Drop this plugin's {@code key} tag from {@code block}, if any. */
+    public static void clear(Block block, String key, Plugin plugin) {
+        block.removeMetadata(key, plugin);
+    }
+
+    /** {@link #attributionOf(Block, Plugin)} for a tag stored under {@code key}. */
+    public static Attribution attributionOf(Block block, String key, Plugin plugin) {
+        List<MetadataValue> values = block.getMetadata(key);
         for (MetadataValue value : values) {
             if (value.getOwningPlugin() != plugin) {
                 continue;

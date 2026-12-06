@@ -272,6 +272,47 @@ public final class QueryStringParser {
         return tokens;
     }
 
+    /**
+     * The raw query with every player term removed ({@code p:}, {@code
+     * player:}, {@code ip:} and bare words, which mean {@code p:}), kept in
+     * order and re-quoted where a value has spaces. Used to suggest a
+     * follow-up query over the same area and window (#382). Returns null if
+     * the query does not tokenize.
+     */
+    public static String withoutPlayerTerms(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        List<String> tokens;
+        try {
+            tokens = tokenize(raw.trim());
+        } catch (ParamParseException ex) {
+            return null;
+        }
+        List<String> kept = new ArrayList<>();
+        for (String token : tokens) {
+            if (token.isEmpty()) {
+                continue;
+            }
+            boolean flag = startsWithFlagDash(token);
+            int colon = token.indexOf(':');
+            if (!flag) {
+                if (colon < 0) {
+                    continue; // bare word = p:<word>
+                }
+                String alias = token.substring(0, colon).toLowerCase(java.util.Locale.ROOT);
+                if (alias.equals("p") || alias.equals("player") || alias.equals("ip")) {
+                    continue;
+                }
+            }
+            if (token.chars().anyMatch(Character::isWhitespace) && colon >= 0) {
+                token = token.substring(0, colon + 1) + "\"" + token.substring(colon + 1) + "\"";
+            }
+            kept.add(token);
+        }
+        return String.join(" ", kept);
+    }
+
     private static boolean isFlagAlias(String alias) {
         return switch (alias) {
             case "we", "worldedit",

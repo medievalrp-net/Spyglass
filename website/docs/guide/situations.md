@@ -58,7 +58,9 @@ TNT a player lit counts as that player, so a normal rollback covers the crater:
 /sg rollback p:griefer t:1h r:30
 ```
 
-Creepers, and TNT set off by redstone or dispensers, are logged under their cause:
+TNT set off by redstone counts as the player who placed it, TNT fired from a dispenser as the player who last loaded that dispenser with TNT by hand, and TNT lit by fire as the player who lit the fire, where Spyglass could trace them. When a `p:` rollback leaves damage behind, its summary says how much and gives the `c:` command for the rest.
+
+Creepers, and TNT Spyglass couldn't trace to a player, are logged under their cause:
 
 ```
 /sg rollback c:creeper t:1h r:50
