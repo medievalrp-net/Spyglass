@@ -474,6 +474,9 @@ public final class SpyglassPlugin extends JavaPlugin {
                 new BrushListener(recorder, support, delayedTracker),
                 new VaultListener(recorder, support, delayedTracker)));
         if (CraftBookSignListener.isCraftBookEnabled()) listeners.add(new CraftBookSignListener(recorder, support));
+        // Mob and player-tool block changes (#377).
+        listeners.add(new net.medievalrp.spyglass.plugin.listener.entity.EntityBlockChangeListener(
+                recorder, support, deferredSerializer, enabledEvents));
         for (RecordingListener listener : listeners) {
             if (listener.events().stream().anyMatch(enabledEvents::contains)) {
                 listener.register(this);
