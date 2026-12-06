@@ -145,6 +145,8 @@ public final class EventCatalog {
         // A player rewriting a sign (#378): before/after snapshots carry the
         // text of both sides, so rollback restores the old text.
         m.put("sign-edit", BlockPlaceRecord.class);
+        // A block destroyed by flowing water or lava (#380).
+        m.put("flow", BlockBreakRecord.class);
         TYPES = Map.copyOf(m);
     }
 

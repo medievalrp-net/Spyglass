@@ -167,7 +167,7 @@ public final class ClickHouseRecordStore implements RecordStore {
                     + "'shulker-deposit','shulker-withdraw',"
                     + "'bundle-insert','bundle-extract',"
                     + "'crafter','death','cushion-place','cushion-break',"
-                    + "'sign-edit')";
+                    + "'sign-edit','flow')";
 
     private static final List<String> ROLLBACK_COLUMNS = List.of(
             "id", "event", "occurred", "expires_at",

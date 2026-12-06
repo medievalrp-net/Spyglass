@@ -479,6 +479,9 @@ public final class SpyglassPlugin extends JavaPlugin {
                 recorder, support, deferredSerializer, enabledEvents));
         // Sign edits (#378).
         listeners.add(new net.medievalrp.spyglass.plugin.listener.block.SignEditListener(recorder, support));
+        // Blocks destroyed by water and lava flow (#380).
+        listeners.add(new net.medievalrp.spyglass.plugin.listener.environment.FluidFlowListener(
+                recorder, support, deferredSerializer));
         for (RecordingListener listener : listeners) {
             if (listener.events().stream().anyMatch(enabledEvents::contains)) {
                 listener.register(this);

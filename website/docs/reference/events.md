@@ -22,6 +22,7 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 | `sulfur-ignite` / `sulfur-content` / `sulfur-growth` / `sulfur-bucket` | Sulfur blocks are ignited, change contents, grow or are bucketed |
 | `age-lock` | A block's age lock changes |
 | `sign-edit` | A player writes or changes a sign's text. Keeps the old and new text, so a rollback puts the old text back |
+| `flow` | Flowing water or lava washes away a block (torches, redstone, crops, flowers, carpet...). Logged as the player who poured the source with a bucket when Spyglass can trace it, otherwise as `water` or `lava` |
 
 ## Containers and items
 
