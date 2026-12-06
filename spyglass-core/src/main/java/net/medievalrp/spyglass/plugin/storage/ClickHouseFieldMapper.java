@@ -62,7 +62,11 @@ final class ClickHouseFieldMapper {
             // container support but unreachable by any filter until the
             // container-aware b: predicate. NULL on non-container rows,
             // which the predicate's Exists guards key on.
-            Map.entry("containerType", "container_type"));
+            Map.entry("containerType", "container_type"),
+            // The record's own entity (#388): the writer stores death,
+            // lifecycle and naming entityType, hit victimType and mount
+            // mountType all in entity_type, so e: maps to it directly.
+            Map.entry("entityType", "entity_type"));
 
     private ClickHouseFieldMapper() {
     }

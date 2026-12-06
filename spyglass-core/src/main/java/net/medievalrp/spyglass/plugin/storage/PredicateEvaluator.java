@@ -11,6 +11,11 @@ import net.medievalrp.spyglass.api.event.CommandRecord;
 import net.medievalrp.spyglass.api.event.ContainerDepositRecord;
 import net.medievalrp.spyglass.api.event.ContainerWithdrawRecord;
 import net.medievalrp.spyglass.api.event.CustomRecord;
+import net.medievalrp.spyglass.api.event.EntityDeathRecord;
+import net.medievalrp.spyglass.api.event.EntityHitRecord;
+import net.medievalrp.spyglass.api.event.EntityLifecycleRecord;
+import net.medievalrp.spyglass.api.event.EntityMountRecord;
+import net.medievalrp.spyglass.api.event.EntityNameRecord;
 import net.medievalrp.spyglass.api.event.EventRecord;
 import net.medievalrp.spyglass.api.event.ItemDropRecord;
 import net.medievalrp.spyglass.api.event.ItemPickupRecord;
@@ -154,6 +159,11 @@ final class PredicateEvaluator {
             // predicate lands here as a residual filter. Null on everything
             // that is not a container transaction, which is what the b:
             // predicate's Exists guard keys on.
+            // The record's own entity (#388): e: filters on this logical
+            // name. ClickHouse maps it to entity_type and Mongo fans it over
+            // the per-shape field names; SQLite and MariaDB keep these in the
+            // blob, so they resolve it here.
+            case "entityType" -> entityTypeOf(record);
             case "containerType" -> switch (record) {
                 case ContainerDepositRecord c -> c.containerType();
                 case ContainerWithdrawRecord w -> w.containerType();
@@ -167,6 +177,21 @@ final class PredicateEvaluator {
     // These live in opaque blobs on ClickHouse; the store's post-filter
     // fallback (and the synthesis parity filter) resolve them here from
     // the decoded records instead.
+
+    /**
+     * The entity a record is about, across the record shapes that carry
+     * one: death victim, hit / kill victim, mount, named or spawned entity.
+     */
+    static @Nullable String entityTypeOf(EventRecord record) {
+        return switch (record) {
+            case EntityDeathRecord d -> d.entityType();
+            case EntityHitRecord h -> h.victimType();
+            case EntityMountRecord m -> m.mountType();
+            case EntityNameRecord n -> n.entityType();
+            case EntityLifecycleRecord l -> l.entityType();
+            default -> null;
+        };
+    }
 
     /** Freeform message text — chat and custom events both carry one. */
     private static @Nullable String messageOf(EventRecord record) {

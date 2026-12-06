@@ -19,8 +19,26 @@ final class PredicateToBson {
         return Filters.and(predicates.stream().map(this::translate).toList());
     }
 
+    /**
+     * The logical {@code entityType} field (#388, the {@code e:} param) is
+     * stored under the record component's own name: {@code entityType} on
+     * death / lifecycle / naming records, {@code victimType} on hit / kill
+     * records, {@code mountType} on mount records. Each document carries at
+     * most one of them, so matching any is matching the record's entity.
+     */
+    static final List<String> ENTITY_TYPE_FIELDS = List.of("entityType", "victimType", "mountType");
+
     Bson translate(QueryPredicate predicate) {
         return switch (predicate) {
+            case QueryPredicate.Eq eq when isEntityType(eq.field()) -> Filters.or(ENTITY_TYPE_FIELDS.stream()
+                    .map(field -> translateEq(field, eq.value())).toList());
+            case QueryPredicate.In in when isEntityType(in.field()) -> Filters.or(ENTITY_TYPE_FIELDS.stream()
+                    .map(field -> Filters.in(field, new ArrayList<>(in.values()))).toList());
+            case QueryPredicate.Exists exists when isEntityType(exists.field()) -> exists.expected()
+                    ? Filters.or(ENTITY_TYPE_FIELDS.stream()
+                            .map(field -> Filters.exists(field, true)).toList())
+                    : Filters.and(ENTITY_TYPE_FIELDS.stream()
+                            .map(field -> Filters.exists(field, false)).toList());
             case QueryPredicate.Eq eq -> translateEq(eq.field(), eq.value());
             case QueryPredicate.In in -> Filters.in(in.field(), new ArrayList<>(in.values()));
             case QueryPredicate.Range range -> translateRange(range);
@@ -34,6 +52,10 @@ final class PredicateToBson {
             case QueryPredicate.And and -> Filters.and(and.predicates().stream().map(this::translate).toList());
             case QueryPredicate.Or or -> Filters.or(or.predicates().stream().map(this::translate).toList());
         };
+    }
+
+    private static boolean isEntityType(String field) {
+        return "entityType".equals(field);
     }
 
     private Bson translateEq(String field, Object value) {

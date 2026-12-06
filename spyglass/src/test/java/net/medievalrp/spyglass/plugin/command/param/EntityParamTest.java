@@ -3,6 +3,7 @@ package net.medievalrp.spyglass.plugin.command.param;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import net.medievalrp.spyglass.api.param.ParamParseException;
 import net.medievalrp.spyglass.api.param.QueryParamHandler.ParamContext;
 import net.medievalrp.spyglass.api.query.QueryPredicate;
@@ -10,39 +11,53 @@ import org.junit.jupiter.api.Test;
 
 /**
  * {@link EntityParam} unit tests. EntityType is a stateless enum so no
- * Bukkit boot is required. Covers upper-casing normalization (so
- * {@code e:creeper} and {@code e:CREEPER} are equivalent), the
- * single/multi split, and the unknown-type rejection path that prevents
- * typos from silently returning no results.
+ * Bukkit boot is required. {@code e:} matches the record's own entity
+ * (the logical {@code entityType} field) or the acting entity
+ * ({@code source.entityType}), by the lower-case registry key the listeners
+ * store plus its namespaced form (#388).
  */
 class EntityParamTest {
 
-    @Test
-    void singleEntityProducesEq() throws Exception {
-        QueryPredicate predicate = new EntityParam().parse("e", "creeper", ctx());
+    private static QueryPredicate.Or or(QueryPredicate predicate) {
+        assertThat(predicate).isInstanceOf(QueryPredicate.Or.class);
+        return (QueryPredicate.Or) predicate;
+    }
 
-        assertThat(predicate).isInstanceOf(QueryPredicate.Eq.class);
-        QueryPredicate.Eq eq = (QueryPredicate.Eq) predicate;
-        assertThat(eq.field()).isEqualTo("target");
-        assertThat(eq.value()).isEqualTo("CREEPER");
+    private static List<String> fields(QueryPredicate predicate) {
+        return or(predicate).predicates().stream()
+                .map(p -> ((QueryPredicate.In) p).field())
+                .toList();
+    }
+
+    private static List<Object> values(QueryPredicate predicate) {
+        return List.copyOf(((QueryPredicate.In) or(predicate).predicates().getFirst()).values());
     }
 
     @Test
-    void inputUpperCasedBeforeEnumLookup() throws Exception {
-        // "ZoMbIe" is valid input — EntityType.valueOf needs "ZOMBIE".
-        QueryPredicate predicate = new EntityParam().parse("e", "ZoMbIe", ctx());
+    void singleEntityMatchesTheEntityOrTheActorByStoredKey() throws Exception {
+        QueryPredicate predicate = new EntityParam().parse("e", "horse", ctx());
 
-        assertThat(((QueryPredicate.Eq) predicate).value()).isEqualTo("ZOMBIE");
+        assertThat(fields(predicate)).containsExactly("entityType", "source.entityType");
+        assertThat(values(predicate)).containsExactly("horse", "minecraft:horse");
+        // Both branches carry the same value list.
+        assertThat(((QueryPredicate.In) or(predicate).predicates().get(1)).values())
+                .isEqualTo(values(predicate));
     }
 
     @Test
-    void multipleEntitiesProduceIn() throws Exception {
-        QueryPredicate predicate = new EntityParam().parse("e", "zombie,skeleton,creeper", ctx());
+    void inputCaseAndNamespaceDoNotMatter() throws Exception {
+        assertThat(values(new EntityParam().parse("e", "ZoMbIe", ctx())))
+                .containsExactly("zombie", "minecraft:zombie");
+        assertThat(values(new EntityParam().parse("e", "minecraft:villager", ctx())))
+                .containsExactly("villager", "minecraft:villager");
+    }
 
-        assertThat(predicate).isInstanceOf(QueryPredicate.In.class);
-        QueryPredicate.In in = (QueryPredicate.In) predicate;
-        assertThat(in.field()).isEqualTo("target");
-        assertThat(in.values().toArray()).containsExactly("ZOMBIE", "SKELETON", "CREEPER");
+    @Test
+    void multipleEntitiesAreOneList() throws Exception {
+        QueryPredicate predicate = new EntityParam().parse("e", "zombie,skeleton,zombie", ctx());
+
+        assertThat(values(predicate)).containsExactly(
+                "zombie", "skeleton", "minecraft:zombie", "minecraft:skeleton");
     }
 
     @Test
@@ -50,6 +65,8 @@ class EntityParamTest {
         assertThatThrownBy(() -> new EntityParam().parse("e", "pizza_monster", ctx()))
                 .isInstanceOf(ParamParseException.class)
                 .hasMessageContaining("Unknown entity type");
+        assertThatThrownBy(() -> new EntityParam().parse("e", "unknown", ctx()))
+                .isInstanceOf(ParamParseException.class);
     }
 
     @Test
