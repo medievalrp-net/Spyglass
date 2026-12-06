@@ -98,7 +98,7 @@ public final class SearchService {
                 && !result.aggregations().isEmpty();
         int count = grouping ? result.aggregations().size() : result.records().size();
         if (count == 0) {
-            pageCache.clear(sender);
+            pageCache.storeEmpty(sender);
             sender.sendMessage(Feedback.error("No results."));
             return;
         }

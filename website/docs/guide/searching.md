@@ -55,6 +55,12 @@ Each line shows who did what, where and how long ago, for example `Steve broke D
 - **More pages:** `/sg page <n>`.
 - Changes undone by a rollback show greyed out and struck through.
 
+### From the console or RCON
+
+The console prints results like chat does. Over RCON, the reply to `/sg search` is only `Querying records...`, because the results arrive after the command has returned. Spyglass writes them to the server console and `logs/latest.log` instead, each line starting with `[RCON <address>:<port>]` so you can tell callers apart. Rollback, restore and undo summaries from RCON land there the same way.
+
+Each RCON connection keeps its own last search, so `/sg page <n>` on one connection never shows another caller's results. A tool that opens a new connection for every command can't page through an earlier connection's search; keep one connection open, or read the results from the log.
+
 ## Useful flags
 
 | Flag | Effect |

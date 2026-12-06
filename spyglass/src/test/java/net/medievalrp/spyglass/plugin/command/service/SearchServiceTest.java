@@ -135,7 +135,7 @@ class SearchServiceTest {
 
         fixture.subject.execute(fixture.sender, "a:break -ng");
 
-        verify(fixture.pageCache).clear(fixture.sender);
+        verify(fixture.pageCache).storeEmpty(fixture.sender);
         assertThat(ServiceTestSupport.plainTexts(messages))
                 .anyMatch(line -> line.contains("No results."));
     }
