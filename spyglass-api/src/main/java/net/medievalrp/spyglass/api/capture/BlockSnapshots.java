@@ -24,7 +24,9 @@ import org.bukkit.inventory.ItemStack;
  * and {@code BlockPlaceRecord}, so any plugin recording its own block events
  * needs a way to produce one. This is that way. Constructing the record by
  * hand is possible but drops the tile-entity payload (container contents, sign
- * text, banner patterns, jukebox disc, pot sherds), which is exactly what
+ * text, banner patterns, jukebox disc, pot sherds, and the generic
+ * {@link TileData} payload: head profiles, spawners, lectern books, sign
+ * styling, ...), which is exactly what
  * rollback needs to restore the block faithfully.
  *
  * <h2>Threading</h2>
@@ -90,7 +92,20 @@ public final class BlockSnapshots {
             List<String> signBack,
             List<String> bannerPatterns,
             ItemStack jukeboxRecord,       // cloned; null when not a jukebox / empty
-            List<String> potSherds) {
+            List<String> potSherds,
+            String tileData) {             // generic block-entity payload ({@link TileData}); null when none
+
+        /**
+         * Compatibility constructor for the shape before {@code tileData}:
+         * no generic block-entity payload.
+         */
+        public RawCapture(Material type, BlockData blockData, ItemStack[] containerContents,
+                          List<String> signFront, List<String> signBack,
+                          List<String> bannerPatterns, ItemStack jukeboxRecord,
+                          List<String> potSherds) {
+            this(type, blockData, containerContents, signFront, signBack,
+                    bannerPatterns, jukeboxRecord, potSherds, null);
+        }
     }
 
     /**
@@ -159,6 +174,12 @@ public final class BlockSnapshots {
             potSherds = List.copyOf(names);
         }
 
+        // Everything else a block entity carries (head profiles, spawner
+        // settings, lectern books, sign colour/glow/wax, ...). Built here on
+        // the main thread: it reads live state, and the block types it covers
+        // are rare enough that the few item blobs it encodes don't matter.
+        String tileData = TileData.capture(state);
+
         // Carry the immutable BlockData copy rather than calling getAsString()
         // here on the main thread. getAsString() builds the "minecraft:stone[...]"
         // string and accounts for ~19% of Spyglass's per-event tick cost.
@@ -172,7 +193,8 @@ public final class BlockSnapshots {
                 signBack,
                 bannerPatterns,
                 jukeboxRecord,
-                potSherds);
+                potSherds,
+                tileData);
     }
 
     /**
@@ -184,7 +206,7 @@ public final class BlockSnapshots {
      * <p>Only sound for a material proven not to be {@link #isDataBearing}.
      */
     public static RawCapture plainCapture(Material type, BlockData data) {
-        return new RawCapture(type, data, null, List.of(), List.of(), List.of(), null, List.of());
+        return new RawCapture(type, data, null, List.of(), List.of(), List.of(), null, List.of(), null);
     }
 
     /**
@@ -200,7 +222,8 @@ public final class BlockSnapshots {
                 || state instanceof Sign
                 || state instanceof Banner
                 || state instanceof Jukebox
-                || state instanceof DecoratedPot;
+                || state instanceof DecoratedPot
+                || TileData.covers(state);
     }
 
     /**
@@ -225,7 +248,8 @@ public final class BlockSnapshots {
                 raw.signBack(),
                 raw.bannerPatterns(),
                 jukeboxRecord,
-                raw.potSherds());
+                raw.potSherds(),
+                raw.tileData());
     }
 
     /**
