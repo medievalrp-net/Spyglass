@@ -85,6 +85,29 @@ Fires nobody lit, like lightning, are logged as `fire`:
 /sg rollback c:fire t:2h r:50
 ```
 
+## Floods, mobs and pistons
+
+Blocks washed away by water or lava are logged as `flow`. If a player poured the source with a bucket, the flow counts as that player, so rolling back their name puts the torches and crops back too:
+
+```
+/sg rollback p:griefer t:1h r:30
+```
+
+Flows Spyglass can't trace to a player are logged as `water` or `lava`:
+
+```
+/sg rollback c:water t:1h r:30
+```
+
+Blocks changed by mobs are logged under the mob, and blocks moved by pistons under `piston`:
+
+```
+/sg rollback c:enderman t:1d r:50
+/sg rollback c:piston t:1h r:20
+```
+
+A player stripping logs, tilling or making paths is logged as that player, like a normal `place`.
+
 ## Who killed a pet
 
 ```

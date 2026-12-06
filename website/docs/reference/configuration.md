@@ -67,6 +67,25 @@ say = { enabled = true, past-tense = "said", log-cancelled = true }
 
 Results don't show that a line was blocked. Only `say` and `command` read this setting.
 
+### Pistons
+
+!!! info "Added in the next release"
+
+    Older versions don't log pistons.
+
+The `piston` event has two extra settings:
+
+```hocon
+piston = { enabled = true, past-tense = "moved", chunk-cap = 100, quiet = "5s" }
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `quiet` | `"5s"` | How long a block must go untouched by pistons before Spyglass compares it with how it was before the first move and logs it. Blocks a piston clock keeps moving are never quiet, so a clock logs nothing while it runs. Minimum `1s` |
+| `chunk-cap` | `100` | Most piston records per chunk per minute. Past it, piston logging pauses in that chunk for the rest of the minute and one `piston-flood` record marks the spot. `0` = no cap |
+
+Moves waiting for their quiet time are kept in memory. They are saved when the server stops normally, but a crash loses the last few seconds of piston moves. A rollback run in the first seconds after a piston grief may not see those moves yet.
+
 ## Search defaults
 
 | Setting | Default | Meaning |

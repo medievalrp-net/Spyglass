@@ -23,6 +23,8 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 | `age-lock` | A block's age lock changes |
 | `sign-edit` | A player writes or changes a sign's text. Keeps the old and new text, so a rollback puts the old text back |
 | `flow` | Flowing water or lava washes away a block (torches, redstone, crops, flowers, carpet...). Logged as the player who poured the source with a bucket when Spyglass can trace it, otherwise as `water` or `lava` |
+| `piston` | A piston moves or destroys blocks. Logged a few seconds after the pistons stop, and only if the blocks really ended up somewhere else, so a running piston clock logs nothing. See [piston settings](configuration.md#pistons) |
+| `piston-flood` | Piston logging was paused in a chunk for a minute because it changed more blocks than `chunk-cap` (a flying machine, for example) |
 
 ## Containers and items
 
