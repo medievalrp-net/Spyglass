@@ -325,6 +325,31 @@ class EntityDeathListenerTest {
         org.mockito.Mockito.verifyNoInteractions(unsafe);
     }
 
+    // -- #389: equipment rides on getDrops() --
+
+    @Test
+    void saddleAndHorseArmorInTheDeathDropsAreRecordedOnceEach() {
+        // On this Paper line every death-time drop - loot table, mob
+        // equipment slots (saddle, body armour) and a horse's inventory -
+        // goes through Entity.spawnAtLocation while LivingEntity
+        // deathDropItems is collecting, so it is in getDrops() before the
+        // event fires. One record per entry, nothing else.
+        LivingEntity horse = mockLiving(VICTIM, EntityType.HORSE);
+        EntityDamageEvent fall = mock(EntityDamageEvent.class);
+        when(fall.getCause()).thenReturn(EntityDamageEvent.DamageCause.FALL);
+        when(horse.getLastDamageCause()).thenReturn(fall);
+        EntityDeathEvent event = mockDeath(horse);
+        List<ItemStack> drops = List.of(mockStack(Material.LEATHER, 1),
+                mockStack(Material.SADDLE, 1), mockStack(Material.IRON_HORSE_ARMOR, 1));
+        when(event.getDrops()).thenReturn(drops);
+
+        new EntityDeathListener(recorder, support, ALL, INLINE).onEntityDeath(event);
+
+        assertThat(recorder.records.stream().filter(r -> r.event().equals("drop"))
+                .map(r -> ((ItemDropRecord) r).target()).toList())
+                .containsExactly("LEATHER", "SADDLE", "IRON_HORSE_ARMOR");
+    }
+
     private EventRecord findEvent(String name) {
         return recorder.records.stream()
                 .filter(r -> r.event().equals(name))

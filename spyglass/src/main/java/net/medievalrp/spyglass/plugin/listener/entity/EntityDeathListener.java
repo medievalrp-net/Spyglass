@@ -240,6 +240,19 @@ public final class EntityDeathListener implements RecordingListener {
         // getDrops(), NOT PlayerDropItemEvent, so without recording it here a
         // player's death drops were captured nowhere.) Origin stays the death
         // cause so the killer/context rides along.
+        //
+        // getDrops() is the complete list (#389). On this Paper line every
+        // death-time drop - loot table, Mob.dropCustomDeathLoot's equipment
+        // slots (saddle, body armour, held and worn gear), AbstractHorse's
+        // inventory (chests) - goes through Entity.spawnAtLocation while
+        // LivingEntity.deathDropItems is collecting, so it is in this list
+        // before the event fires and spawned from it afterwards. No other
+        // listener is needed, and adding one (EntityDropItemEvent) would
+        // count the same items twice. Gear missing from the list did not
+        // drop at all: a slot left at the default 8.5% chance (a mob summoned
+        // with gear, or gear set by command) never drops on a non-player kill
+        // and rarely on a player kill, while gear a player put on is
+        // guaranteed to drop.
         if (!enabledEvents.contains("drop")) {
             return;
         }

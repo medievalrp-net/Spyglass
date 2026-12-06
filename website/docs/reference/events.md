@@ -37,7 +37,7 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 | `bundle-insert` / `bundle-extract` | An item goes into or out of a bundle |
 | `transfer-deposit` / `transfer-withdraw` | A hopper, dropper or dispenser moves items. On servers with big hopper farms, consider turning these off or shortening their retention |
 | `transfer-uncertain` | Automated movement Spyglass couldn't pin to exact slots |
-| `drop` / `pickup` | An item is dropped or picked up |
+| `drop` / `pickup` | An item is dropped or picked up. When something dies, each item it drops is a `drop` credited to the victim: loot, a dead player's inventory, and a mob's saddle, armour or carried items when they actually fall |
 | `clone` | A creative player middle-click copies a block |
 
 ## Players
