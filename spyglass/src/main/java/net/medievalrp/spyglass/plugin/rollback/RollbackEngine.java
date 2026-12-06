@@ -1771,8 +1771,8 @@ public final class RollbackEngine {
     }
 
     // Apply the tile-entity payload — container items, sign text, banner
-    // patterns, jukebox disc, decorated-pot sherds — onto an already-typed
-    // block, then push the state. Shared by applyTileEntityState (block
+    // patterns, jukebox disc, decorated-pot sherds, generic tileData — onto
+    // an already-typed block, then push the state. Shared by applyTileEntityState (block
     // already written by ChunkDirectWriter) and applySnapshot (which sets
     // material + blockdata first).
     private void applyTilePayload(Block block, BlockState state, BlockSnapshot snapshot) {
@@ -1820,6 +1820,10 @@ public final class RollbackEngine {
                 && !snapshot.potSherds().isEmpty()) {
             applyPotSherds(pot, snapshot.potSherds());
         }
+
+        // Generic block-entity payload (#383): head profiles, spawners,
+        // lectern books, sign colour/glow/wax, campfires, beacons, ...
+        TileDataApplier.apply(state, snapshot.tileData());
 
         state.update(true, false);
     }
