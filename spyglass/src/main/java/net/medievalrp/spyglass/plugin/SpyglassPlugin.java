@@ -415,6 +415,7 @@ public final class SpyglassPlugin extends JavaPlugin {
                 new DependantBreakListener(recorder, support),
                 new BlockExplodeListener(recorder, support, this, deferredSerializer),
                 new EntityExplodeListener(recorder, support, deferredSerializer),
+                new net.medievalrp.spyglass.plugin.listener.environment.TntAttributionListener(this),
                 new BlockBurnListener(recorder, support, this),
                 new BlockPlaceListener(recorder, support, deferredSerializer),
                 new BlockMultiPlaceListener(recorder, support),
@@ -502,6 +503,7 @@ public final class SpyglassPlugin extends JavaPlugin {
         apiImpl.registerQueryParamHandler(new EventParam(enabledEvents));
         apiImpl.registerQueryParamHandler(new RadiusParam());
         apiImpl.registerQueryParamHandler(new ChunkRadiusParam());
+        apiImpl.registerQueryParamHandler(new net.medievalrp.spyglass.plugin.command.param.BoxParam());
         apiImpl.registerQueryParamHandler(new TimeParam());
         apiImpl.registerQueryParamHandler(new BeforeParam());
         apiImpl.registerQueryParamHandler(new BlockParam());

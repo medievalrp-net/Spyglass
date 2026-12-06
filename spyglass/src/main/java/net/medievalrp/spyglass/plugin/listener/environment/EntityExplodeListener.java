@@ -90,13 +90,19 @@ public final class EntityExplodeListener implements RecordingListener {
     // priming entity, so the source carries the igniter - one
     // p:<griefer> rollback covers the crater, which u:<player> can't do
     // on CoreProtect. The origin keeps the mechanism
-    // ("entity-explode:tnt") either way. Chained / dispenser / redstone
-    // TNT has no player source and stays entity-attributed, so c:tnt
-    // sweeps still cover the unattributed remainder.
+    // ("entity-explode:tnt") either way. TNT set off by redstone, a
+    // dispenser or fire falls back to the player TntAttributionListener
+    // traced (placer / loader / arsonist, #382); what it could not trace
+    // stays entity-attributed, so c:tnt sweeps cover the remainder.
     Source explosionSource(Entity entity, String entityType) {
-        if (entity instanceof org.bukkit.entity.TNTPrimed primed
-                && primed.getSource() instanceof org.bukkit.entity.Player igniter) {
-            return support.playerSource(igniter);
+        if (entity instanceof org.bukkit.entity.TNTPrimed primed) {
+            if (primed.getSource() instanceof org.bukkit.entity.Player igniter) {
+                return support.playerSource(igniter);
+            }
+            Source traced = TntAttributionListener.playerSourceOf(primed);
+            if (traced != null) {
+                return traced;
+            }
         }
         return support.entitySource(entity.getUniqueId(), entityType);
     }

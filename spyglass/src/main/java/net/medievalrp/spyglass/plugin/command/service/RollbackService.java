@@ -716,6 +716,11 @@ public final class RollbackService {
 
         if (totalSeen == 0) {
             support.onMainThread(() -> sender.sendMessage(Feedback.error("No results.")));
+            // A player rollback that found nothing is exactly when the damage
+            // is filed under a cause instead (#382).
+            if (mode == RollbackMode.ROLLBACK && !replayOp && !cancelFlag.get()) {
+                hintUnattributedEnvironment(sender, request, job.query);
+            }
             return;
         }
 
@@ -813,6 +818,9 @@ public final class RollbackService {
         if (mode == RollbackMode.ROLLBACK && !replayOp && totalApplied > 0) {
             warnIfNewerHistoryAboveCeiling(sender, request);
         }
+        if (mode == RollbackMode.ROLLBACK && !replayOp && !cancelFlag.get()) {
+            hintUnattributedEnvironment(sender, request, job.query);
+        }
     }
 
     // Newer-history probe cap: enough to say "a lot", cheap to count.
@@ -858,6 +866,145 @@ public final class RollbackService {
             logger.warning("Spyglass newer-history probe failed (summary unaffected): "
                     + ex.getMessage());
         }
+    }
+
+    // Unattributed-damage probe cap (#382): one capped read, like the
+    // newer-history probe above.
+    static final int ENVIRONMENT_HINT_CAP = 1000;
+    private static final int ENVIRONMENT_HINT_MAX_CAUSES = 6;
+    private static final List<String> ENVIRONMENT_HINT_EVENTS = List.of("break", "ignite");
+
+    /**
+     * After a rollback that names a player, count rollbackable records in
+     * the same area and window whose source is not a player but an
+     * environment cause (TNT set off by redstone, creepers, other blasts,
+     * fire with no traced arsonist) and print one line with the c: query
+     * that rolls them back (#382). Nothing is printed when there are none.
+     * Runs on the streaming thread; failures only cost the hint.
+     */
+    private void hintUnattributedEnvironment(CommandSender sender, QueryRequest request, String rawQuery) {
+        List<net.medievalrp.spyglass.api.query.QueryPredicate> probe = environmentProbe(request.predicates());
+        if (probe == null) {
+            return;
+        }
+        try {
+            QueryRequest probeRequest = new QueryRequest(probe, Sort.NEWEST_FIRST,
+                    ENVIRONMENT_HINT_CAP + 1, EnumSet.of(Flag.NO_GROUP), false);
+            List<net.medievalrp.spyglass.api.event.EventRecord> found =
+                    store.querySummary(probeRequest).records();
+            String line = environmentHint(found, rawQuery);
+            if (line != null) {
+                support.onMainThread(() -> sender.sendMessage(Feedback.bonus(line)));
+            }
+        } catch (RuntimeException ex) {
+            logger.warning("Spyglass unattributed-damage probe failed (rollback unaffected): "
+                    + ex.getMessage());
+        }
+    }
+
+    /**
+     * The probe for {@link #hintUnattributedEnvironment}: the request with
+     * its player terms dropped, restricted to rollbackable records with an
+     * environment origin and no player source. Null when the request names
+     * no player, or already filters by cause (the operator is on it).
+     */
+    static @org.jetbrains.annotations.Nullable List<net.medievalrp.spyglass.api.query.QueryPredicate>
+            environmentProbe(List<net.medievalrp.spyglass.api.query.QueryPredicate> predicates) {
+        List<net.medievalrp.spyglass.api.query.QueryPredicate> kept = new ArrayList<>();
+        boolean namesPlayer = false;
+        for (net.medievalrp.spyglass.api.query.QueryPredicate predicate : predicates) {
+            Set<String> fields = new HashSet<>();
+            collectFields(predicate, fields);
+            if (fields.stream().anyMatch(f -> f.equals("source.description") || f.equals("source.entityType"))) {
+                return null;
+            }
+            if (!fields.isEmpty() && fields.stream().allMatch(f -> f.startsWith("source.player"))) {
+                if (!(predicate instanceof net.medievalrp.spyglass.api.query.QueryPredicate.Not)) {
+                    namesPlayer = true;
+                }
+                continue;
+            }
+            kept.add(predicate);
+        }
+        if (!namesPlayer) {
+            return null;
+        }
+        kept.add(new net.medievalrp.spyglass.api.query.QueryPredicate.Eq(
+                "origin.kind", net.medievalrp.spyglass.api.event.Origin.ENVIRONMENT));
+        kept.add(new net.medievalrp.spyglass.api.query.QueryPredicate.Exists("source.playerId", false));
+        // Blocks blasted or burned (break) and fire placed by spread
+        // (ignite). Natural decay, growth, melting and the like are
+        // environment changes too, but not damage anyone would roll back
+        // alongside a griefer.
+        kept.add(new net.medievalrp.spyglass.api.query.QueryPredicate.In(
+                "event", ENVIRONMENT_HINT_EVENTS));
+        return kept;
+    }
+
+    private static void collectFields(net.medievalrp.spyglass.api.query.QueryPredicate predicate, Set<String> out) {
+        switch (predicate) {
+            case net.medievalrp.spyglass.api.query.QueryPredicate.Eq eq -> out.add(eq.field());
+            case net.medievalrp.spyglass.api.query.QueryPredicate.In in -> out.add(in.field());
+            case net.medievalrp.spyglass.api.query.QueryPredicate.Range range -> out.add(range.field());
+            case net.medievalrp.spyglass.api.query.QueryPredicate.Exists exists -> out.add(exists.field());
+            case net.medievalrp.spyglass.api.query.QueryPredicate.Not not -> collectFields(not.predicate(), out);
+            case net.medievalrp.spyglass.api.query.QueryPredicate.And and ->
+                    and.predicates().forEach(p -> collectFields(p, out));
+            case net.medievalrp.spyglass.api.query.QueryPredicate.Or or ->
+                    or.predicates().forEach(p -> collectFields(p, out));
+        }
+    }
+
+    /**
+     * The one-line hint, or null when {@code found} is empty. Causes are
+     * the c: values that match each record (entity type, else the
+     * environment description), most frequent first.
+     */
+    static @org.jetbrains.annotations.Nullable String environmentHint(
+            List<net.medievalrp.spyglass.api.event.EventRecord> found, String rawQuery) {
+        if (found.isEmpty()) {
+            return null;
+        }
+        Map<String, Integer> causes = new java.util.LinkedHashMap<>();
+        for (net.medievalrp.spyglass.api.event.EventRecord record : found) {
+            String cause = causeOf(record.source());
+            if (cause != null) {
+                causes.merge(cause, 1, Integer::sum);
+            }
+        }
+        if (causes.isEmpty()) {
+            return null;
+        }
+        List<Map.Entry<String, Integer>> ranked = causes.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .toList();
+        List<Map.Entry<String, Integer>> shown = ranked.subList(0,
+                Math.min(ranked.size(), ENVIRONMENT_HINT_MAX_CAUSES));
+        String amount = found.size() > ENVIRONMENT_HINT_CAP
+                ? ENVIRONMENT_HINT_CAP + "+" : String.valueOf(found.size());
+        String breakdown = shown.stream().map(e -> e.getKey() + " x" + e.getValue())
+                .collect(java.util.stream.Collectors.joining(", "))
+                + (ranked.size() > shown.size() ? ", ..." : "");
+        String causeList = shown.stream().map(Map.Entry::getKey)
+                .collect(java.util.stream.Collectors.joining(","));
+        String rest = QueryStringParser.withoutPlayerTerms(rawQuery);
+        String command = "/sg rollback c:" + causeList + (rest == null || rest.isBlank() ? "" : " " + rest);
+        return "Not rolled back: " + amount + " change(s) in this area and window have no player"
+                + " source (" + breakdown + "). Check with /sg search, then: " + command;
+    }
+
+    private static @org.jetbrains.annotations.Nullable String causeOf(
+            net.medievalrp.spyglass.api.event.Source source) {
+        if (source == null) {
+            return null;
+        }
+        if (source.entityType() != null && !source.entityType().isBlank()) {
+            return source.entityType();
+        }
+        if (source.description() != null && !source.description().isBlank()) {
+            return source.description();
+        }
+        return null;
     }
 
     private static @org.jetbrains.annotations.Nullable Instant explicitUpperBound(

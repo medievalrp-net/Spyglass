@@ -80,6 +80,46 @@ class RadiusParamTest {
     }
 
     @Test
+    void explicitCentreWorksWithoutALocatedSender() throws Exception {
+        // #386: the console names the centre; the world comes from w: via
+        // the parser, so the predicate is the three axis ranges only.
+        QueryPredicate predicate = new RadiusParam().parse("r", "10@100,64,-200", ctx(null, 1000));
+
+        QueryPredicate.And and = (QueryPredicate.And) predicate;
+        assertThat(and.predicates()).hasSize(3);
+        assertRange(and.predicates().get(0), "location.x", 90, 110);
+        assertRange(and.predicates().get(1), "location.y", 54, 74);
+        assertRange(and.predicates().get(2), "location.z", -210, -190);
+        assertThat(RadiusParam.hasExplicitCentre("10@100,64,-200")).isTrue();
+        assertThat(RadiusParam.hasExplicitCentre("10")).isFalse();
+    }
+
+    @Test
+    void explicitCentreIgnoresTheSendersPositionAndStillClamps() throws Exception {
+        QueryPredicate predicate = new RadiusParam().parse("r", "500@0,70,0", ctx(ORIGIN, 50));
+
+        QueryPredicate.And and = (QueryPredicate.And) predicate;
+        assertRange(and.predicates().get(0), "location.x", -50, 50);
+        assertRange(and.predicates().get(1), "location.y", 20, 120);
+    }
+
+    @Test
+    void malformedCentreRejected() {
+        assertThatThrownBy(() -> new RadiusParam().parse("r", "10@100,64", ctx(null, 100)))
+                .isInstanceOf(ParamParseException.class)
+                .hasMessageContaining("x,y,z");
+        assertThatThrownBy(() -> new RadiusParam().parse("r", "@1,2,3", ctx(null, 100)))
+                .isInstanceOf(ParamParseException.class)
+                .hasMessageContaining("must be a number");
+    }
+
+    @Test
+    void unlocatedSenderIsToldAboutTheExplicitCentre() {
+        assertThatThrownBy(() -> new RadiusParam().parse("r", "10", ctx(null, 100)))
+                .hasMessageContaining("r:10@<x>,<y>,<z> w:<world>");
+    }
+
+    @Test
     void nonNumericRejected() {
         assertThatThrownBy(() -> new RadiusParam().parse("r", "big", ctx(ORIGIN, 100)))
                 .isInstanceOf(ParamParseException.class)

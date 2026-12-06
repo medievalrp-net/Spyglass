@@ -136,8 +136,11 @@ public final class SpyglassCommands {
     public void setUpdateStatus(java.util.function.Supplier<String> status) { updateStatus = status; }
 
     public CommandManager<CommandSender> register() {
-        LegacyPaperCommandManager<CommandSender> manager = LegacyPaperCommandManager.createNative(
-                plugin, ExecutionCoordinator.simpleCoordinator());
+        // RCON senders are wrapped so replies that arrive after the dispatch
+        // returned (search results, rollback summaries) reach the server
+        // console instead of a buffer nobody reads (#385).
+        LegacyPaperCommandManager<CommandSender> manager = new LegacyPaperCommandManager<>(
+                plugin, ExecutionCoordinator.simpleCoordinator(), RconReplies.senderMapper(plugin));
         for (String root : rootAliases) {
             manager.command(manager.commandBuilder(root).literal("reload")
                     .permission("spyglass.reload")

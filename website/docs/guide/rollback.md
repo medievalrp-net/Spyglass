@@ -113,6 +113,10 @@ If the server crashes during a rollback, the job shows up as resumable after the
 # A raided base: blocks plus the chests they broke and emptied
 /sg rollback p:griefer t:6h r:100 --containers
 
+# From the console or RCON: an area around a point, or between two corners
+/sg rollback p:griefer t:6h r:30@100,64,-200 w:world
+/sg rollback c:tnt t:1h box:80,50,-220,120,90,-180 w:world
+
 # Put back blocks broken inside your WorldEdit selection
 /sg rollback a:break t:1h -we
 
@@ -122,4 +126,12 @@ If the server crashes during a rollback, the job shows up as resumable after the
 
 !!! tip "Who gets blamed for explosions?"
 
-    TNT a player lit is logged as that player, so `p:<name>` covers the crater. TNT set off by redstone, dispensers or chain reactions, and mob explosions, are logged under their cause. Use `c:tnt` or `c:creeper`.
+    TNT a player lit is logged as that player, so `p:<name>` covers the crater, including chain reactions it sets off. Spyglass also credits TNT that no player lit directly, where it can trace who was behind it:
+
+    - **Redstone:** the player who placed the TNT block.
+    - **Dispenser:** the last player who put TNT into that dispenser by hand.
+    - **Fire:** the player who lit the fire, else the player who placed the TNT.
+
+    These still count as the environment, and fall back to `c:tnt`, when the trace is missing: after a server restart (the block tags live in memory), for TNT moved by a piston, placed by WorldEdit or another plugin, or fed to a dispenser by a hopper, and for TNT minecarts. Creepers and other mob explosions are always logged under their cause. Use `c:tnt` or `c:creeper`.
+
+    After a rollback that names a player, Spyglass checks the same area and time window for blast and fire damage with no player source. If it finds some, the summary adds one line with the count, the causes and the `/sg rollback c:...` command that covers them. Check it with `/sg search` first: those changes may not be the griefer's.

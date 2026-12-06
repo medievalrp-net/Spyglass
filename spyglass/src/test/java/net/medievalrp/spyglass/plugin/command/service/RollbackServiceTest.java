@@ -678,6 +678,94 @@ class RollbackServiceTest {
                 .anyMatch(line -> line.contains("2 reversals") && !line.contains("skipped"));
     }
 
+    // ---- #382: unattributed environment damage after a player rollback ----
+
+    private static QueryRequest playerRequest() {
+        return new QueryRequest(
+                List.of(new net.medievalrp.spyglass.api.query.QueryPredicate.Eq(
+                                "source.playerId", UUID.randomUUID()),
+                        new net.medievalrp.spyglass.api.query.QueryPredicate.Range("location.x", 0, 40)),
+                Sort.NEWEST_FIRST, 10_000, java.util.EnumSet.noneOf(Flag.class), true);
+    }
+
+    private static BlockBreakRecord blastedBy(Source source) {
+        BlockBreakRecord base = recordAt(1, Material.STONE, "minecraft:stone");
+        return new BlockBreakRecord(base.id(), "break", base.occurred(), base.expiresAt(),
+                Origin.environment("entity-explode"), source, base.location(), base.server(),
+                base.target(), base.originalBlock(), base.newBlock());
+    }
+
+    @Test
+    void playerRollbackReportsUnattributedEnvironmentDamageWithACauseQuery() throws Exception {
+        TestFixture fixture = new TestFixture();
+        when(fixture.parser.parse(any(CommandSender.class), any(String.class), anyInt(), any()))
+                .thenReturn(playerRequest());
+        org.mockito.ArgumentCaptor<QueryRequest> probe = org.mockito.ArgumentCaptor.forClass(QueryRequest.class);
+        when(fixture.store.querySummary(probe.capture())).thenReturn(new QueryResult(List.of(
+                blastedBy(Source.entity(UUID.randomUUID(), "tnt")),
+                blastedBy(Source.entity(UUID.randomUUID(), "tnt")),
+                blastedBy(Source.environment("fire"))), List.of()));
+        List<Component> messages = ServiceTestSupport.captureMessages(fixture.sender);
+
+        fixture.subject.execute(fixture.sender, "p:griefer t:1h r:20", RollbackMode.ROLLBACK);
+
+        assertThat(ServiceTestSupport.plainTexts(messages))
+                .anyMatch(line -> line.contains("3 change(s)")
+                        && line.contains("tnt x2, fire x1")
+                        && line.endsWith("/sg rollback c:tnt,fire t:1h r:20"));
+        // The probe kept the area, dropped the player and asked for unattributed records only.
+        List<net.medievalrp.spyglass.api.query.QueryPredicate> sent = probe.getValue().predicates();
+        assertThat(sent).noneMatch(p -> p instanceof net.medievalrp.spyglass.api.query.QueryPredicate.Eq eq
+                && eq.field().equals("source.playerId"));
+        assertThat(sent).anyMatch(p -> p instanceof net.medievalrp.spyglass.api.query.QueryPredicate.Range r
+                && r.field().equals("location.x"));
+        assertThat(sent).anyMatch(p -> p instanceof net.medievalrp.spyglass.api.query.QueryPredicate.Exists e
+                && e.field().equals("source.playerId") && !e.expected());
+    }
+
+    @Test
+    void noHintWhenThereIsNoUnattributedDamage() throws Exception {
+        TestFixture fixture = new TestFixture();
+        when(fixture.parser.parse(any(CommandSender.class), any(String.class), anyInt(), any()))
+                .thenReturn(playerRequest());
+        when(fixture.store.querySummary(any(QueryRequest.class)))
+                .thenReturn(new QueryResult(List.of(), List.of()));
+        List<Component> messages = ServiceTestSupport.captureMessages(fixture.sender);
+
+        fixture.subject.execute(fixture.sender, "p:griefer t:1h r:20", RollbackMode.ROLLBACK);
+
+        assertThat(ServiceTestSupport.plainTexts(messages)).noneMatch(line -> line.contains("Not rolled back"));
+    }
+
+    @Test
+    void noProbeWithoutAPlayerOrWithACauseFilter() throws Exception {
+        assertThat(RollbackService.environmentProbe(sampleRequest().predicates())).isNull();
+        assertThat(RollbackService.environmentProbe(List.of(
+                new net.medievalrp.spyglass.api.query.QueryPredicate.Eq("source.playerId", UUID.randomUUID()),
+                new net.medievalrp.spyglass.api.query.QueryPredicate.Eq("source.entityType", "tnt"))))
+                .isNull();
+        // An excluded player (p:!name) alone does not name a player.
+        assertThat(RollbackService.environmentProbe(List.of(
+                new net.medievalrp.spyglass.api.query.QueryPredicate.Not(
+                        new net.medievalrp.spyglass.api.query.QueryPredicate.Eq(
+                                "source.playerName", "Steve"))))).isNull();
+
+        TestFixture fixture = new TestFixture();
+        when(fixture.parser.parse(any(CommandSender.class), any(String.class), anyInt(), any()))
+                .thenReturn(sampleRequest());
+        fixture.subject.execute(fixture.sender, "a:break", RollbackMode.ROLLBACK);
+        verify(fixture.store, never()).querySummary(any(QueryRequest.class));
+    }
+
+    @Test
+    void restoreNeverProbes() throws Exception {
+        TestFixture fixture = new TestFixture();
+        when(fixture.parser.parse(any(CommandSender.class), any(String.class), anyInt(), any()))
+                .thenReturn(playerRequest());
+        fixture.subject.execute(fixture.sender, "p:griefer t:1h r:20", RollbackMode.RESTORE);
+        verify(fixture.store, never()).querySummary(any(QueryRequest.class));
+    }
+
     @Test
     void warnsWhenNoRollbackables() throws Exception {
         TestFixture fixture = new TestFixture();

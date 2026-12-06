@@ -10,6 +10,7 @@ import net.kyori.adventure.text.Component;
 import net.medievalrp.spyglass.plugin.command.render.ResultRenderer;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.ConsoleCommandSender;
+import org.bukkit.command.RemoteConsoleCommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -28,6 +29,12 @@ import org.jetbrains.annotations.ApiStatus;
  * raw records and renders on page flip; this class now does the same:
  * {@link #store} takes a count and an index -> Component renderer, and
  * {@link #show} only renders the visible window.
+ *
+ * <p>Keys (#385): a player by UUID; the server console by one fixed key; an
+ * RCON caller by its connection ({@code ip:port}), because Paper gives every
+ * RCON connection its own sender. Two RCON clients therefore never see each
+ * other's results, but a client that opens a new connection per command
+ * (one-shot RCON tools) cannot page through an earlier connection's results.
  */
 @ApiStatus.Internal
 public final class PageCache implements Listener {
@@ -67,6 +74,14 @@ public final class PageCache implements Listener {
     public boolean show(CommandSender sender, int page) {
         UUID id = idOf(sender);
         CachedPage cached = pages.get(id);
+        if (cached != null && cached.count() == 0
+                && System.currentTimeMillis() - cached.storedAt() <= TTL_MILLIS) {
+            // The last search ran and matched nothing (#388): say so instead
+            // of implying no search was run.
+            sender.sendMessage(net.medievalrp.spyglass.plugin.command.render.Feedback.warn(
+                    "Your last search returned no results."));
+            return false;
+        }
         if (cached == null || cached.count() <= 0
                 || System.currentTimeMillis() - cached.storedAt() > TTL_MILLIS) {
             if (cached != null) {
@@ -91,6 +106,11 @@ public final class PageCache implements Listener {
         return true;
     }
 
+    /** Remember that the sender's last search matched nothing (#388). */
+    public void storeEmpty(CommandSender sender) {
+        store(sender, 0, index -> Component.empty());
+    }
+
     public void clear(CommandSender sender) {
         pages.remove(idOf(sender));
     }
@@ -104,12 +124,16 @@ public final class PageCache implements Listener {
         pages.remove(event.getPlayer().getUniqueId());
     }
 
-    private static UUID idOf(CommandSender sender) {
+    static UUID idOf(CommandSender sender) {
         if (sender instanceof Player player) {
             return player.getUniqueId();
         }
         if (sender instanceof ConsoleCommandSender) {
             return CONSOLE_ID;
+        }
+        if (sender instanceof RemoteConsoleCommandSender rcon) {
+            return UUID.nameUUIDFromBytes(("rcon:" + RconReplies.connectionLabel(rcon))
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
         return UUID.nameUUIDFromBytes(sender.getName().getBytes());
     }

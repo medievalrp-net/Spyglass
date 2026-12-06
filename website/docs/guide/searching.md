@@ -43,7 +43,7 @@ Searches have two defaults, so a bare search stays fast:
 
 Time units: `s`, `m`, `h`, `d`, `w`, `mo`. You can combine them: `t:1d12h`.
 
-The console has no position, so its searches cover the whole server; narrow them with `w:` or `trg:`. Server owners can change both defaults in [`config.conf`](../reference/configuration.md#search-defaults).
+The console has no position, so its searches cover the whole server. Narrow them to an area with `r:<blocks>@<x>,<y>,<z> w:<world>` or `box:<x1>,<y1>,<z1>,<x2>,<y2>,<z2> w:<world>`, or to one block with `trg:x,y,z`. Server owners can change both defaults in [`config.conf`](../reference/configuration.md#search-defaults).
 
 ## Reading the results
 
@@ -54,6 +54,12 @@ Each line shows who did what, where and how long ago, for example `Steve broke D
 - **Identical lines in a row are merged** with a count (`x72`). Add `-ng` to list each one.
 - **More pages:** `/sg page <n>`.
 - Changes undone by a rollback show greyed out and struck through.
+
+### From the console or RCON
+
+The console prints results like chat does. Over RCON, the reply to `/sg search` is only `Querying records...`, because the results arrive after the command has returned. Spyglass writes them to the server console and `logs/latest.log` instead, each line starting with `[RCON <address>:<port>]` so you can tell callers apart. Rollback, restore and undo summaries from RCON land there the same way.
+
+Each RCON connection keeps its own last search, so `/sg page <n>` on one connection never shows another caller's results. A tool that opens a new connection for every command can't page through an earlier connection's search; keep one connection open, or read the results from the log.
 
 ## Useful flags
 

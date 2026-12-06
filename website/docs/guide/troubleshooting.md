@@ -35,6 +35,10 @@ Some hosts block outgoing connections. Use `Spyglass-<version>-shaded.jar` inste
 
 `/sg inventory`, `/sg snapshot` and `/sg undo` need a player. They don't work from the console or RCON.
 
+## RCON only answers "Querying records..."
+
+Searches and rollbacks finish after the RCON command has returned, so their output goes to the server console and `logs/latest.log`, tagged `[RCON <address>:<port>]`. See [From the console or RCON](searching.md#from-the-console-or-rcon).
+
 ## Player snapshots say they're turned off
 
 Player inventory snapshots are off by default. Set `snapshot.players.enabled = true` and restart. See [Inventory snapshots](snapshots.md).
