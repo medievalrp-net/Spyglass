@@ -98,7 +98,7 @@ Moves waiting for their quiet time are kept in memory. They are saved when the s
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `max-radius` | `500` | Largest allowed `r:` |
+| `max-radius` | `500` | Largest allowed `r:`. A larger `r:` is refused with an error rather than shrunk. Also caps `box:` and WorldEdit selections (twice this per side) and `cr:` (this / 16 + 1) |
 | `search-result` | `5000` | Most lines a search shows (rollbacks aren't limited) |
 | `chat-dump` | `50` | Most chat lines printed at once |
 | `rollback-batch-size` | `4000` | Block changes per tick during a rollback. Lower it if chest-heavy rollbacks lag |

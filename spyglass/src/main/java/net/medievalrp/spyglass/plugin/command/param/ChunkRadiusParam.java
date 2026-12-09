@@ -13,8 +13,10 @@ import org.bukkit.command.CommandSender;
  * Chunk-based counterpart to {@link RadiusParam}. {@code cr:1} matches the
  * chunk the sender stands in; {@code cr:N} widens the box by {@code N-1}
  * chunks in every horizontal direction, so {@code cr:2} is 3x3 and {@code cr:3}
- * is 5x5. The box always spans the full world height, and its reach is capped
- * at {@code maxRadius / 16} chunks so a large value can't scan the whole world.
+ * is 5x5. The box always spans the full world height. Its reach is capped at
+ * {@code maxRadius / 16} chunks so a large value can't scan the whole world;
+ * like {@link RadiusParam}, a value past the cap is rejected rather than
+ * silently clamped (#391).
  */
 public final class ChunkRadiusParam implements QueryParamHandler {
     // Height bounds used only when the sender's world can't be resolved (standard overworld).
@@ -41,11 +43,21 @@ public final class ChunkRadiusParam implements QueryParamHandler {
         if (chunks <= 0) {
             throw new ParamParseException("Chunk radius must be positive.");
         }
+        int maxChunks = maxChunks(context.maxRadius());
+        if (chunks > maxChunks) {
+            throw new ParamParseException("Chunk radius " + chunks + " is above the maximum of "
+                    + maxChunks + " (limits.max-radius " + context.maxRadius() + " / 16 + 1).");
+        }
 
         World world = BlockLocations.resolveWorld(origin).orElse(null);
         int minY = world != null ? world.getMinHeight() : FALLBACK_MIN_Y;
         int maxY = world != null ? world.getMaxHeight() - 1 : FALLBACK_MAX_Y;
         return boxAround(origin, chunks, context.maxRadius(), minY, maxY);
+    }
+
+    /** The largest accepted {@code cr:} value under a block cap. */
+    public static int maxChunks(int maxRadius) {
+        return maxRadius / 16 + 1;
     }
 
     public static QueryPredicate boxAround(BlockLocation origin, int chunks, int maxRadius, int minY, int maxY) {

@@ -13,8 +13,9 @@ import org.bukkit.command.CommandSender;
  * also works from the console, RCON and command blocks. The explicit form
  * carries no world of its own: {@link QueryStringParser} takes it from
  * {@code w:}, falls back to a located sender's world, and refuses an
- * unlocated sender without {@code w:}. Both forms clamp to
- * {@code limits.max-radius}.
+ * unlocated sender without {@code w:}. Both forms reject a radius above
+ * {@code limits.max-radius}, as {@link BoxParam} rejects an oversized box:
+ * a silent clamp made a rollback look like a partial restore (#391).
  */
 public final class RadiusParam implements QueryParamHandler {
 
@@ -42,7 +43,10 @@ public final class RadiusParam implements QueryParamHandler {
         if (radius <= 0) {
             throw new ParamParseException("Radius must be positive.");
         }
-        int clamped = Math.min(radius, context.maxRadius());
+        if (radius > context.maxRadius()) {
+            throw new ParamParseException("Radius " + radius + " is above the maximum of "
+                    + context.maxRadius() + " (limits.max-radius).");
+        }
         if (at >= 0) {
             java.util.regex.Matcher centre = CENTRE.matcher(value.substring(at + 1));
             if (!centre.matches()) {
@@ -50,14 +54,14 @@ public final class RadiusParam implements QueryParamHandler {
                         "Radius centre must be x,y,z, for example r:20@100,64,-200.");
             }
             return cubeAround(Integer.parseInt(centre.group(1)), Integer.parseInt(centre.group(2)),
-                    Integer.parseInt(centre.group(3)), clamped);
+                    Integer.parseInt(centre.group(3)), radius);
         }
         BlockLocation origin = context.senderLocation();
         if (origin == null) {
             throw new ParamParseException("Radius requires a located sender. From the console,"
                     + " give a centre and a world: r:" + radius + "@<x>,<y>,<z> w:<world>.");
         }
-        return groupAround(origin, clamped);
+        return groupAround(origin, radius);
     }
 
     /** True for the {@code r:N@x,y,z} form, whose world the parser supplies. */

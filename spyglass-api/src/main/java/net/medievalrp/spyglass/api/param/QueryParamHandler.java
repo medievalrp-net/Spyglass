@@ -93,7 +93,8 @@ public interface QueryParamHandler {
      *     defaulting; {@code null} when the sender has no location
      *     (console)
      * @param maxRadius the configured upper bound for radius-style
-     *     params; clamp values to this
+     *     params. The built-in {@code r:}, {@code cr:} and {@code box:}
+     *     params reject a value above it with a {@link ParamParseException}
      */
     record ParamContext(
             CommandSender sender,

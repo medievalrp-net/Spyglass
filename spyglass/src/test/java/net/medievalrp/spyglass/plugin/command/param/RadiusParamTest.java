@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
  * touches (origin + maxRadius) comes from {@link ParamContext}, which is
  * a plain record — no Bukkit static in the hot path. We cover
  * (a) the shape of the emitted predicate (world Eq + three Range clauses),
- * (b) clamping to configured maxRadius,
+ * (b) rejecting a radius above the configured maxRadius (#391),
  * (c) rejection when the sender isn't located (e.g. console),
  * (d) integer parsing and positivity checks,
  * (e) the {@code suppressesDefaultRadius} contract that prevents the
@@ -48,11 +48,19 @@ class RadiusParamTest {
     }
 
     @Test
-    void clampsToMaxRadius() throws Exception {
-        // Operator requests radius=500 but config cap is 50 — the predicate
-        // must clamp silently, not reject. A reject would break /co near 500
-        // with the same message users saw for max-radius-zero.
-        QueryPredicate predicate = new RadiusParam().parse("r", "500", ctx(ORIGIN, 50));
+    void rejectsARadiusAboveMaxRadius() {
+        // #391: a silent clamp made an r:800 rollback under a 500 cap look
+        // like a partial restore. Reject with the limit named, like box:.
+        assertThatThrownBy(() -> new RadiusParam().parse("r", "500", ctx(ORIGIN, 50)))
+                .isInstanceOf(ParamParseException.class)
+                .hasMessageContaining("500")
+                .hasMessageContaining("maximum of 50")
+                .hasMessageContaining("limits.max-radius");
+    }
+
+    @Test
+    void acceptsARadiusExactlyAtMaxRadius() throws Exception {
+        QueryPredicate predicate = new RadiusParam().parse("r", "50", ctx(ORIGIN, 50));
         QueryPredicate.Range xRange = (QueryPredicate.Range) ((QueryPredicate.And) predicate)
                 .predicates().get(1);
         assertThat(xRange.lowerInclusive()).isEqualTo(50);
@@ -61,7 +69,7 @@ class RadiusParamTest {
 
     @Test
     void radiusSmallerThanCapNotInflated() throws Exception {
-        // Symmetric to clampsToMaxRadius — radius=5 under a cap of 100
+        // radius=5 under a cap of 100
         // must stay 5, not get pushed up to the cap.
         QueryPredicate predicate = new RadiusParam().parse("r", "5", ctx(ORIGIN, 100));
         QueryPredicate.Range xRange = (QueryPredicate.Range) ((QueryPredicate.And) predicate)
@@ -95,12 +103,20 @@ class RadiusParamTest {
     }
 
     @Test
-    void explicitCentreIgnoresTheSendersPositionAndStillClamps() throws Exception {
-        QueryPredicate predicate = new RadiusParam().parse("r", "500@0,70,0", ctx(ORIGIN, 50));
+    void explicitCentreIgnoresTheSendersPosition() throws Exception {
+        QueryPredicate predicate = new RadiusParam().parse("r", "50@0,70,0", ctx(ORIGIN, 50));
 
         QueryPredicate.And and = (QueryPredicate.And) predicate;
         assertRange(and.predicates().get(0), "location.x", -50, 50);
         assertRange(and.predicates().get(1), "location.y", 20, 120);
+    }
+
+    @Test
+    void explicitCentreRejectsARadiusAboveMaxRadius() {
+        // The console form too, even without a located sender (#391).
+        assertThatThrownBy(() -> new RadiusParam().parse("r", "500@0,70,0", ctx(null, 50)))
+                .isInstanceOf(ParamParseException.class)
+                .hasMessageContaining("maximum of 50");
     }
 
     @Test

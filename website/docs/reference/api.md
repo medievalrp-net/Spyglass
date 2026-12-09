@@ -633,7 +633,8 @@ Duration ttl = limits.retention(); // matches storage TTL
 ```
 
 Useful when picking an `expiresAt` for a record you push, or when
-clamping a custom radius parameter.
+bounding a custom radius parameter (the built-in `r:`, `cr:` and `box:`
+reject a value above `maxRadius`).
 
 ### Plugin logger
 

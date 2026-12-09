@@ -49,6 +49,18 @@ class ChunkRadiusParamTest {
     }
 
     @Test
+    void rejectsAChunkRadiusPastTheBlockCap() {
+        // Cap 16 blocks -> at most cr:2 (#391: reject, don't clamp). The
+        // accepted case needs a live world lookup, so only the bound and
+        // the rejection are exercised here.
+        assertThat(ChunkRadiusParam.maxChunks(16)).isEqualTo(2);
+        assertThat(ChunkRadiusParam.maxChunks(500)).isEqualTo(32);
+        assertThatThrownBy(() -> new ChunkRadiusParam().parse("cr", "3", ctx(ORIGIN, 16)))
+                .isInstanceOf(ParamParseException.class)
+                .hasMessageContaining("maximum of 2");
+    }
+
+    @Test
     void unlocatedSenderRejected() {
         assertThatThrownBy(() -> new ChunkRadiusParam().parse("cr", "1", ctx(null, 1000)))
                 .isInstanceOf(ParamParseException.class)
