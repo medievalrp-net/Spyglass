@@ -51,6 +51,7 @@ class DeathResurrectionStreamTest {
 
     private static final class CapturingSink implements RecordStore.RollbackEffectSink {
         final List<RollbackEffect> complex = new ArrayList<>();
+        final List<String> declines = new ArrayList<>();
         int skips;
 
         @Override
@@ -66,6 +67,11 @@ class DeathResurrectionStreamTest {
         @Override
         public void skip(Instant occurred, UUID id) {
             skips++;
+        }
+
+        @Override
+        public void decline(Instant occurred, UUID id, String reason) {
+            declines.add(reason);
         }
     }
 
@@ -92,7 +98,10 @@ class DeathResurrectionStreamTest {
 
         store.streamRollbackEffects(all(), null, 100, true, sink);
 
-        assertThat(sink.skips).as("the fire-tick zombie declines").isEqualTo(1);
+        // #392: declined with a reason, not a bare skip.
+        assertThat(sink.skips).isZero();
+        assertThat(sink.declines).as("the fire-tick zombie declines")
+                .containsExactly(EntityDeathRecord.NOT_PLAYER_KILL_REASON);
         assertThat(sink.complex).hasSize(1);
         assertThat(sink.complex.get(0)).isInstanceOf(RollbackEffect.EntitySpawn.class);
         assertThat(((RollbackEffect.EntitySpawn) sink.complex.get(0)).entityType())
@@ -109,10 +118,51 @@ class DeathResurrectionStreamTest {
 
             store.streamRollbackEffects(all(), null, 100, true, sink);
 
-            assertThat(sink.skips).isEqualTo(1);
+            assertThat(sink.skips).isZero();
+            assertThat(sink.declines).containsExactly(EntityDeathRecord.NOT_PLAYER_KILL_REASON);
             assertThat(sink.complex).hasSize(1);
             assertThat(((RollbackEffect.EntitySpawn) sink.complex.get(0)).entityType())
                     .isEqualTo("sheep");
         }
+    }
+
+    @Test
+    void sqliteRestoreDeclinesEnvironmentDeathsWithTheSameReason() {
+        try (SqliteRecordStore store = new SqliteRecordStore(dir.resolve("spyglass.db"))) {
+            store.save(List.of(
+                    death("zombie", "FIRE_TICK", 1),
+                    death("bat", null, 3),
+                    death("sheep", "player", 2)));
+            CapturingSink sink = new CapturingSink();
+
+            store.streamRollbackEffects(all(), null, 100, false, sink);
+
+            assertThat(sink.declines).containsExactly(
+                    EntityDeathRecord.NOT_PLAYER_KILL_REASON, EntityDeathRecord.NOT_PLAYER_KILL_REASON);
+            assertThat(sink.complex).singleElement().isInstanceOf(RollbackEffect.EntityRemove.class);
+        }
+    }
+
+    @Test
+    void sinkWithoutDeclineOverrideStillAdvancesAsASkip() {
+        int[] skips = {0};
+        RecordStore.RollbackEffectSink legacy = new RecordStore.RollbackEffectSink() {
+            @Override
+            public void block(UUID world, int x, int y, int z, String blockData,
+                              String expectedCurrent, Instant occurred, UUID id) {
+            }
+
+            @Override
+            public void complex(RollbackEffect effect, Instant occurred, UUID id) {
+            }
+
+            @Override
+            public void skip(Instant occurred, UUID id) {
+                skips[0]++;
+            }
+        };
+        legacy.declineOrSkip(death("zombie", "FIRE_TICK", 1), Instant.now(), UUID.randomUUID());
+        legacy.declineOrSkip(death("sheep", "player", 2), Instant.now(), UUID.randomUUID());
+        assertThat(skips[0]).isEqualTo(2);
     }
 }

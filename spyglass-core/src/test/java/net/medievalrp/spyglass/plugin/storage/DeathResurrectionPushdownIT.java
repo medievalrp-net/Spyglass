@@ -91,6 +91,7 @@ class DeathResurrectionPushdownIT {
 
     private static final class CapturingSink implements RecordStore.RollbackEffectSink {
         final List<RollbackEffect> complex = new ArrayList<>();
+        final List<String> declines = new ArrayList<>();
         int skips;
 
         @Override
@@ -107,13 +108,21 @@ class DeathResurrectionPushdownIT {
         public void skip(Instant occurred, UUID id) {
             skips++;
         }
+
+        @Override
+        public void decline(Instant occurred, UUID id, String reason) {
+            declines.add(reason);
+        }
     }
 
     private static void assertOnlyThePlayerKillEmits(RecordStore store) {
         CapturingSink sink = new CapturingSink();
         store.streamRollbackEffects(new QueryRequest(List.of(), Sort.NEWEST_FIRST, 100,
                 EnumSet.of(Flag.NO_GROUP), false), null, 100, true, sink);
-        assertThat(sink.skips).as("environment death declines").isEqualTo(1);
+        // #392: declined with the record's reason, not a bare skip.
+        assertThat(sink.skips).isZero();
+        assertThat(sink.declines).as("environment death declines")
+                .containsExactly(EntityDeathRecord.NOT_PLAYER_KILL_REASON);
         assertThat(sink.complex).hasSize(1);
         assertThat(((RollbackEffect.EntitySpawn) sink.complex.get(0)).entityType())
                 .isEqualTo("sheep");

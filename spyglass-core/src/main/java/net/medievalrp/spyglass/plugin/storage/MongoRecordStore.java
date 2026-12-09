@@ -495,7 +495,7 @@ public final class MongoRecordStore implements RecordStore {
                     && doc.get(RecordFields.KILLER_TYPE).isString()
                     ? doc.getString(RecordFields.KILLER_TYPE).getValue() : null;
             if (!EntityDeathRecord.isPlayerKill(killer)) {
-                sink.skip(occurred, id);
+                sink.decline(occurred, id, EntityDeathRecord.NOT_PLAYER_KILL_REASON);
                 return;
             }
             BlockLocation location = readLocation(doc);

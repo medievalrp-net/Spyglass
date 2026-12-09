@@ -797,6 +797,42 @@ class RollbackServiceTest {
                 .anyMatch(line -> line.contains("0 reversals") && line.contains("1 skipped"));
     }
 
+    private static net.medievalrp.spyglass.api.event.EntityDeathRecord deathBy(String killerType) {
+        Instant now = Instant.now();
+        return new net.medievalrp.spyglass.api.event.EntityDeathRecord(
+                UUID.randomUUID(), "death", now, now.plusSeconds(60),
+                Origin.environment("FIRE_TICK"), Source.environment("FIRE_TICK"),
+                new net.medievalrp.spyglass.api.util.BlockLocation(WORLD, "world", 0, 64, 0),
+                "test", "ZOMBIE", "ZOMBIE", UUID.randomUUID(), killerType, "FIRE_TICK", null);
+    }
+
+    // #392: a death the record declines (no player killer) used to stream as
+    // a bare skip, so the run printed "0 reversals" with no reason at all.
+    @Test
+    void reportsDeathsNotCausedByAPlayerAsAnExplainedSkip() throws Exception {
+        TestFixture fixture = new TestFixture();
+        when(fixture.parser.parse(any(CommandSender.class), any(String.class), anyInt(), any()))
+                .thenReturn(sampleRequest());
+        when(fixture.store.queryPage(any(QueryRequest.class), any(), anyInt()))
+                .thenReturn(new net.medievalrp.spyglass.plugin.storage.QueryPage(
+                        List.of(deathBy("FIRE_TICK"), deathBy(null)), null));
+        List<Component> messages = ServiceTestSupport.captureMessages(fixture.sender);
+
+        fixture.subject.execute(fixture.sender, "a:death", RollbackMode.ROLLBACK);
+
+        List<String> lines = ServiceTestSupport.plainTexts(messages);
+        assertThat(lines).anyMatch(line -> line.contains(
+                net.medievalrp.spyglass.api.event.EntityDeathRecord.NOT_PLAYER_KILL_REASON)
+                && line.contains("×2"));
+        assertThat(lines).anyMatch(line -> line.contains("0 reversals") && line.contains("2 skipped"));
+        assertThat(lines).noneMatch(line -> line.contains("No results."));
+        // Declined rows still checkpoint: resume carries the skipped tally.
+        verify(fixture.resumeStore, org.mockito.Mockito.atLeastOnce()).markProgress(
+                any(UUID.class), any(), any(), any(String.class),
+                any(RollbackJob.Mode.class), any(), any(Instant.class),
+                any(), anyInt(), ArgumentMatchers.eq(2));
+    }
+
     @Test
     void completedRollbackEmitsOneDecodableOpRecord() throws Exception {
         TestFixture fixture = new TestFixture();

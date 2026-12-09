@@ -124,6 +124,29 @@ public interface RecordStore extends AutoCloseable {
 
         /** A matched row that is not rollbackable — advance the cursor only. */
         void skip(Instant occurred, UUID id);
+
+        /**
+         * A rollbackable row whose record declined to produce an effect, with
+         * the operator-facing reason ({@link Rollbackable#declineReason()}),
+         * so the summary can count it (#392). Advances the cursor like
+         * {@link #skip}; the default does only that.
+         */
+        default void decline(Instant occurred, UUID id, String reason) {
+            skip(occurred, id);
+        }
+
+        /**
+         * Route a record that returned no effect: {@link #decline} when it
+         * gives a reason, else {@link #skip}.
+         */
+        default void declineOrSkip(Rollbackable record, Instant occurred, UUID id) {
+            String reason = record.declineReason();
+            if (reason == null) {
+                skip(occurred, id);
+            } else {
+                decline(occurred, id, reason);
+            }
+        }
     }
 
     /**
@@ -162,8 +185,9 @@ public interface RecordStore extends AutoCloseable {
                     : rollbackable.restoreEffect();
             if (effect == null) {
                 // The record declined this direction (e.g. an environment
-                // death is never resurrected, #284) - cursor past it.
-                sink.skip(record.occurred(), record.id());
+                // death is never resurrected, #284) - cursor past it,
+                // counted under its reason (#392).
+                sink.declineOrSkip(rollbackable, record.occurred(), record.id());
                 return;
             }
             if (effect instanceof RollbackEffect.BlockReplace br

@@ -789,8 +789,9 @@ public final class SqliteRecordStore implements RecordStore {
         RollbackEffect effect = rollback ? rollbackable.rollbackEffect() : rollbackable.restoreEffect();
         if (effect == null) {
             // The record declined this direction (e.g. an environment
-            // death is never resurrected, #284) - cursor past it.
-            sink.skip(occurred, id);
+            // death is never resurrected, #284) - cursor past it,
+            // counted under its reason (#392).
+            sink.declineOrSkip(rollbackable, occurred, id);
             return;
         }
         if (effect instanceof RollbackEffect.BlockReplace br

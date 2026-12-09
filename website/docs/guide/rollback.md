@@ -37,6 +37,8 @@ By default a rollback restores **blocks**. Two flags add more:
 
 Without `--containers`, a rollback never places, replaces or empties a container, so chest contents are left alone.
 
+Deaths that a player didn't cause (a zombie burning at dawn, a mob in lava) are never brought back, even with `--entities`. The summary counts them as skipped, with the reason "death not caused by a player".
+
 Chat, commands, logins and other records that don't change the world are never touched.
 
 ### What a restored block keeps

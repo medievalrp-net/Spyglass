@@ -848,7 +848,7 @@ public final class ClickHouseRecordStore implements RecordStore {
             // deaths stay searchable but never resurrect (or re-remove).
             String killer = row.getString("entity_killer_type");
             if (!EntityDeathRecord.isPlayerKill(killer)) {
-                sink.skip(occurred, id);
+                sink.decline(occurred, id, EntityDeathRecord.NOT_PLAYER_KILL_REASON);
                 return;
             }
             BlockLocation location = readLocation(row);

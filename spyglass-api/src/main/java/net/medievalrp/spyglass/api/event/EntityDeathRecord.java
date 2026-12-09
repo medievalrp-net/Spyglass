@@ -88,4 +88,17 @@ public record EntityDeathRecord(
         return new RollbackEffect.EntityRemove(location, entityType,
                 entityId == null ? null : entityId.toString());
     }
+
+    /**
+     * The skip reason a rollback or restore reports for a death that
+     * {@link #resurrectable()} rejects (#392). Shared with the lean store
+     * paths so every backend reports the same phrase.
+     */
+    public static final String NOT_PLAYER_KILL_REASON =
+            "death not caused by a player (only player kills are resurrected)";
+
+    @Override
+    public @Nullable String declineReason() {
+        return resurrectable() ? null : NOT_PLAYER_KILL_REASON;
+    }
 }

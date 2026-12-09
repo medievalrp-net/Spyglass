@@ -434,7 +434,8 @@ public final class RollbackService {
         // the old 20K default.
         final int windowSize = applyWindow;
         final Window readDone = new Window(
-                java.util.Map.of(), List.of(), java.util.Map.of(), java.util.Map.of(), null, 0);
+                java.util.Map.of(), List.of(), java.util.Map.of(), java.util.Map.of(), null, 0,
+                java.util.Map.of());
         // One slot, not two: a deeper queue only grows the in-flight
         // live set that MTT=1 promotes (see applyWindow). One queued +
         // one applying + one accumulating still overlaps read with
@@ -489,6 +490,11 @@ public final class RollbackService {
                                 public void skip(Instant occurred, UUID id) {
                                     acc.skip(occurred, id);
                                 }
+
+                                @Override
+                                public void decline(Instant occurred, UUID id, String reason) {
+                                    acc.decline(occurred, id, reason);
+                                }
                             });
                     int got = acc.seen() - seenBefore;
                     seen += got;
@@ -533,6 +539,13 @@ public final class RollbackService {
                 }
                 windowCount++;
                 totalSeen += window.seenDelta();
+                // Rows a record declined in the store (e.g. a death not
+                // caused by a player, #392): count them under their reason
+                // so the summary explains a "0 reversals" run.
+                for (Map.Entry<String, Integer> declined : window.declined().entrySet()) {
+                    totalSkipped += declined.getValue();
+                    mergeSkip(skipCounts, declined.getKey(), declined.getValue());
+                }
                 if (window.isEmpty()) {
                     checkpoint(job, window, totalApplied, totalSkipped, resumeRequest);
                     continue;
@@ -1112,7 +1125,8 @@ public final class RollbackService {
                           Map<UUID, int[]> boxes,
                           @org.jetbrains.annotations.Nullable
                           net.medievalrp.spyglass.plugin.storage.QueryPage.Cursor cursorAfter,
-                          int seenDelta) {
+                          int seenDelta,
+                          Map<String, Integer> declined) {
         boolean isEmpty() {
             if (!complex.isEmpty()) {
                 return false;
@@ -1165,6 +1179,7 @@ public final class RollbackService {
         private List<RollbackEffect> complex;
         private Map<UUID, Set<Long>> prewarm;
         private Map<UUID, int[]> boxes;
+        private Map<String, Integer> declined;
         private java.time.Instant lastOccurred;
         private UUID lastId;
         private int effectCount;
@@ -1187,6 +1202,7 @@ public final class RollbackService {
             this.complex = new ArrayList<>();
             this.prewarm = new HashMap<>();
             this.boxes = new HashMap<>();
+            this.declined = new java.util.LinkedHashMap<>();
             this.effectCount = 0;
         }
 
@@ -1236,6 +1252,14 @@ public final class RollbackService {
             seen++;
             lastOccurred = occurred;
             lastId = id;
+        }
+
+        // A row its record declined with a reason (#392): a skip that the
+        // summary counts. Tallied per window so the consumer folds it in
+        // with the window's other counts and checkpoints.
+        void decline(java.time.Instant occurred, UUID id, String reason) {
+            skip(occurred, id);
+            declined.merge(reason, 1, Integer::sum);
         }
 
         private void recordChunkAndBox(UUID worldId, int x, int y, int z) {
@@ -1290,7 +1314,7 @@ public final class RollbackService {
                     lastOccurred == null ? null
                             : new net.medievalrp.spyglass.plugin.storage.QueryPage.Cursor(
                                     lastOccurred, lastId),
-                    seen - drainedSeen);
+                    seen - drainedSeen, declined);
             drainedSeen = seen;
             reset();
             return window;

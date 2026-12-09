@@ -11,11 +11,25 @@ import org.jetbrains.annotations.Nullable;
  * {@link net.medievalrp.spyglass.api.event.EntityDeathRecord}, which
  * only resurrects player kills (#284): environment deaths (a zombie
  * burning at dawn, a bat in lava) must not come back on a generic area
- * rollback.
+ * rollback. A record that declines should say why through
+ * {@link #declineReason()}, so the operator sees it in the summary.
  */
 public interface Rollbackable {
 
     @Nullable RollbackEffect rollbackEffect();
 
     @Nullable RollbackEffect restoreEffect();
+
+    /**
+     * Why this record produces no effect, when {@link #rollbackEffect()} and
+     * {@link #restoreEffect()} return {@code null}: a short, operator-facing
+     * phrase that rollback summaries count and print as a skip reason
+     * (for example {@code "death not caused by a player (never resurrected)"}).
+     * Records with the same reason are counted together, so keep it free of
+     * per-record detail. {@code null} (the default) when the record does not
+     * decline, or declines without a reason worth reporting.
+     */
+    default @Nullable String declineReason() {
+        return null;
+    }
 }
