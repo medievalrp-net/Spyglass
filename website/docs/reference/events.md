@@ -6,7 +6,7 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 
 | Event | Logged when |
 | --- | --- |
-| `break` | A block is broken: by a player, explosion, fire, an entity, or because the block it was attached to broke. Also mob changes such as an enderman taking a block, a sheep eating grass, a silverfish entering stone and trampled farmland or turtle eggs |
+| `break` | A block is broken: by a player, explosion, fire, an entity, or because the block it was attached to broke. Also mob changes such as an enderman taking a block, a sheep eating grass, a silverfish entering stone and trampled farmland or turtle eggs. When the block turns into another block rather than air, results read "SILVERFISH turned STONE into INFESTED_STONE" |
 | `place` | A block is placed, by a player or a mob (an enderman setting a block down). Also blocks a player changes with an item: stripped logs, tilled farmland, paths, waxed or scraped copper |
 | `decay` / `form` / `grow` | Leaves decay, blocks form (ice, concrete, cobblestone...), crops and trees grow |
 | `ignite` | A fire starts. Later burned blocks link back to it |

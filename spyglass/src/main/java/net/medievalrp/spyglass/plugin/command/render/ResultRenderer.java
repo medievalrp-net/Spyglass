@@ -112,8 +112,13 @@ public final class ResultRenderer {
         for (Component leadingTag : leadingTags(record)) {
             builder.append(leadingTag).append(Component.space());
         }
+        // A break whose block became something other than air is a change,
+        // not a removal: a silverfish infesting stone, a sheep eating grass
+        // (#393). Render "SILVERFISH turned STONE into INFESTED_STONE".
+        String changedInto = changedInto(record);
         builder.append(Component.text(displaySourceName(record), NamedTextColor.GREEN))
-                .append(Component.text(" " + verb(record), NamedTextColor.WHITE));
+                .append(Component.text(" " + (changedInto == null ? verb(record) : CHANGE_VERB),
+                        NamedTextColor.WHITE));
         int qty = quantityOf(record);
         if (qty > 0) {
             builder.append(Component.text(" " + qty, NamedTextColor.GREEN));
@@ -123,6 +128,9 @@ public final class ResultRenderer {
         // " TARGET" with a single leading space so the line stays
         // tidy regardless of whether quantity/target are present.
         String targetText = targetOf(record, showIp);
+        if (changedInto != null) {
+            targetText = targetText + " into " + changedInto;
+        }
         if (!targetText.isEmpty()) {
             Component defaultTarget = Component.text(" " + targetText, NamedTextColor.AQUA);
             java.util.Optional<DisplayRenderer> custom = api == null
@@ -298,6 +306,10 @@ public final class ResultRenderer {
             lines.add(kv("Count", String.valueOf(count)));
         }
         lines.add(kv("Target", targetOf(record, showIp)));
+        String changedInto = changedInto(record);
+        if (changedInto != null) {
+            lines.add(kv("Became", changedInto));
+        }
         lines.add(kv("When", fullTimestamp(record.occurred())));
         lines.add(kv("Origin", originText(record.origin())));
         lines.add(kv("Location", locationText(record.location())));
@@ -356,6 +368,33 @@ public final class ResultRenderer {
 
     private String verb(EventRecord record) {
         return config.pastTense(record.event());
+    }
+
+    /** Verb for a {@code break} that left a block behind (#393). */
+    static final String CHANGE_VERB = "turned";
+
+    /**
+     * The material a {@code break} record's block became, when that is not
+     * air and differs from the target: an in-place mob transformation logged
+     * as a break (#377). {@code null} for everything else, including other
+     * break-shaped events ({@code flow}, {@code decay}, ...), whose
+     * after-state is not a transformation, and rows read without snapshots.
+     */
+    static String changedInto(EventRecord record) {
+        if (!(record instanceof BlockBreakRecord breakRec) || !"break".equals(breakRec.event())) {
+            return null;
+        }
+        net.medievalrp.spyglass.api.event.BlockSnapshot after = breakRec.newBlock();
+        if (after == null || after.material() == null) {
+            return null;
+        }
+        org.bukkit.Material material = after.material();
+        if (material == org.bukkit.Material.AIR || material == org.bukkit.Material.CAVE_AIR
+                || material == org.bukkit.Material.VOID_AIR) {
+            return null;
+        }
+        String name = material.name();
+        return name.equalsIgnoreCase(breakRec.target()) ? null : name;
     }
 
     /** Hover lore lines are capped so a heavily-flavored RP item can't

@@ -51,6 +51,85 @@ class ResultRendererTest {
         return config;
     }
 
+    // #393: break-shaped records whose block became something else.
+    private static net.medievalrp.spyglass.api.event.BlockSnapshot snap(org.bukkit.Material material) {
+        return new net.medievalrp.spyglass.api.event.BlockSnapshot(material,
+                "minecraft:" + material.name().toLowerCase(java.util.Locale.ROOT),
+                List.of(), List.of(), List.of(), List.of(), null);
+    }
+
+    private static net.medievalrp.spyglass.api.event.BlockBreakRecord breakOf(
+            String event, Source source, org.bukkit.Material from, org.bukkit.Material to) {
+        Instant now = Instant.now();
+        return new net.medievalrp.spyglass.api.event.BlockBreakRecord(
+                UUID.randomUUID(), event, now, now.plusSeconds(60),
+                Origin.environment("entity-change:silverfish"), source,
+                new BlockLocation(WORLD_ID, "world", 1, 2, 3), "test",
+                from.name(), snap(from), to == null ? null : snap(to));
+    }
+
+    private static ResultRenderer breakRenderer() {
+        SpyglassApi api = mock(SpyglassApi.class);
+        when(api.displayRenderer(org.mockito.ArgumentMatchers.anyString())).thenReturn(Optional.empty());
+        SpyglassConfig config = mock(SpyglassConfig.class);
+        when(config.pastTense("break")).thenReturn("broke");
+        when(config.pastTense("flow")).thenReturn("flowed into");
+        return new ResultRenderer(api, config);
+    }
+
+    private static String plain(Component component) {
+        return PlainTextComponentSerializer.plainText().serialize(component);
+    }
+
+    @Test
+    void mobTransformationBreakRendersAsAChange() {
+        var record = breakOf("break", Source.entity(UUID.randomUUID(), "SILVERFISH"),
+                org.bukkit.Material.STONE, org.bukkit.Material.INFESTED_STONE);
+
+        String line = plain(breakRenderer().renderSingle(record, EnumSet.noneOf(Flag.class), true));
+
+        assertThat(line).contains("SILVERFISH turned STONE into INFESTED_STONE")
+                .doesNotContain("broke");
+    }
+
+    @Test
+    void groupedMobTransformationKeepsItsCount() {
+        var record = breakOf("break", Source.entity(UUID.randomUUID(), "SHEEP"),
+                org.bukkit.Material.GRASS_BLOCK, org.bukkit.Material.DIRT);
+
+        String line = plain(breakRenderer().renderAggregation(
+                new net.medievalrp.spyglass.api.query.QueryResult.RecordAggregation(record, 3),
+                EnumSet.noneOf(Flag.class), true));
+
+        assertThat(line).contains("SHEEP turned GRASS_BLOCK into DIRT x3");
+    }
+
+    @Test
+    void ordinaryBreaksAndOtherBreakShapedEventsAreUnchanged() {
+        ResultRenderer renderer = breakRenderer();
+        Source alice = Source.player(PLAYER_ID, "Alice");
+        String toAir = plain(renderer.renderSingle(breakOf("break", alice,
+                org.bukkit.Material.STONE, org.bukkit.Material.AIR), EnumSet.noneOf(Flag.class), true));
+        String toCaveAir = plain(renderer.renderSingle(breakOf("break", alice,
+                org.bukkit.Material.STONE, org.bukkit.Material.CAVE_AIR), EnumSet.noneOf(Flag.class), true));
+        String noAfter = plain(renderer.renderSingle(breakOf("break", alice,
+                org.bukkit.Material.STONE, null), EnumSet.noneOf(Flag.class), true));
+        // flow: a block destroyed by water; its after-state is the water,
+        // which is not a transformation of the block (#380).
+        String flow = plain(renderer.renderSingle(breakOf("flow", Source.environment("WATER"),
+                org.bukkit.Material.TORCH, org.bukkit.Material.WATER), EnumSet.noneOf(Flag.class), true));
+
+        assertThat(toAir).contains("Alice broke STONE").doesNotContain("turned");
+        assertThat(toCaveAir).contains("Alice broke STONE").doesNotContain("turned");
+        assertThat(noAfter).contains("Alice broke STONE").doesNotContain("turned");
+        assertThat(flow).contains("flowed into TORCH").doesNotContain("turned").doesNotContain(" into WATER");
+    }
+
+    @Test
+    void changedIntoIgnoresRolledReceipts() {
+        assertThat(ResultRenderer.changedInto(useRecord())).isNull();
+    }
+
     @Test
     void fallsBackToDefaultTargetWhenNoRendererRegistered() {
         SpyglassApi api = mock(SpyglassApi.class);
