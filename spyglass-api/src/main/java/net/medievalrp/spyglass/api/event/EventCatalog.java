@@ -163,11 +163,15 @@ public final class EventCatalog {
      * Event names whose record class is technically rollbackable but which a
      * rollback must never replay: automated hopper/dropper flow, where
      * reversing thousands of per-tick moves inside an area rollback is
-     * exactly what #226 ruled out. Consulted by {@link #isRollbackable};
-     * the ClickHouse store's literal SQL filter mirrors this by omission.
+     * exactly what #226 ruled out. Also {@code salvage-withdraw}: an audit of
+     * an operator taking an item out of a rollback-salvage snapshot, located
+     * at the original container. The item never left that world container,
+     * so replaying the withdraw would put a copy into whatever container now
+     * stands there (#395). Consulted by {@link #isRollbackable}, which every
+     * store's rollback filter is built from.
      */
     private static final Set<String> NON_ROLLBACKABLE =
-            Set.of("transfer-withdraw", "transfer-deposit");
+            Set.of("transfer-withdraw", "transfer-deposit", "salvage-withdraw");
 
     private EventCatalog() {
     }

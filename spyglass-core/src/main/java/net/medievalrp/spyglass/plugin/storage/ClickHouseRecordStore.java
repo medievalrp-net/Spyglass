@@ -151,24 +151,30 @@ public final class ClickHouseRecordStore implements RecordStore {
      */
     /**
      * Hard SQL filter for the rollback streaming path: only events
-     * that map to a Rollbackable record type. Mirrors
-     * {@code EventCatalog} — events that map to BlockBreak/Place,
-     * ContainerDeposit/Withdraw, or EntityDeath. Anything else
-     * (chat, teleport, join, item drop, etc.) is filtered at the
-     * CH level so the query never reads or ships those rows.
+     * that {@code EventCatalog.isRollbackable} accepts. Anything else
+     * (chat, teleport, join, item drop, hopper transfers, etc.) is
+     * filtered at the CH level so the query never reads or ships those
+     * rows. Generated from the catalog so a new rollbackable event
+     * cannot be forgotten here (#395: the bucket events were).
      */
-    private static final String ROLLBACKABLE_EVENT_FILTER =
-            "event IN ("
-                    + "'break','place','decay','form','grow','ignite','brush','vault','straw-bed-consume',"
-                    + "'deposit','withdraw',"
-                    + "'entity-deposit','entity-withdraw',"
-                    + "'bookshelf-insert','bookshelf-remove',"
-                    + "'pot-insert','pot-remove',"
-                    + "'shulker-deposit','shulker-withdraw',"
-                    + "'bundle-insert','bundle-extract',"
-                    + "'crafter','death','cushion-place','cushion-break',"
-                    + "'hanging-place','hanging-break',"
-                    + "'sign-edit','flow','piston')";
+    static final String ROLLBACKABLE_EVENT_FILTER = rollbackableEventFilter();
+
+    static String rollbackableEventFilter() {
+        StringBuilder sql = new StringBuilder("event IN (");
+        boolean first = true;
+        for (String name : EventCatalog.recordTypes().keySet().stream().sorted().toList()) {
+            if (!EventCatalog.isRollbackable(name)) {
+                continue;
+            }
+            if (!first) {
+                sql.append(',');
+            }
+            // Catalog names are [a-z-] literals; no quoting hazard.
+            sql.append('\'').append(name).append('\'');
+            first = false;
+        }
+        return sql.append(')').toString();
+    }
 
     private static final List<String> ROLLBACK_COLUMNS = List.of(
             "id", "event", "occurred", "expires_at",

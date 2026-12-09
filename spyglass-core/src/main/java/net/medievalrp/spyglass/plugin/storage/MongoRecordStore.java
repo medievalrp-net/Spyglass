@@ -419,6 +419,13 @@ public final class MongoRecordStore implements RecordStore {
         String event = doc.containsKey(RecordFields.EVENT) && doc.get(RecordFields.EVENT).isString()
                 ? doc.getString(RecordFields.EVENT).getValue() : null;
         Class<? extends EventRecord> clazz = event == null ? null : EventCatalog.recordClassOf(event);
+        if (!EventCatalog.isRollbackable(event)) {
+            // Mongo has no SQL-side event filter: hopper transfers (#226)
+            // and salvage-withdraw audits (#395) reuse rollbackable record
+            // shapes but must never be replayed.
+            sink.skip(occurred, id);
+            return;
+        }
 
         if (clazz == BlockBreakRecord.class || clazz == BlockPlaceRecord.class) {
             // rollback writes the before-state (originalBlock), restore the

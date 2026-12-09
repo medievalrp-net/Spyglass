@@ -61,6 +61,13 @@ class EventCatalogTest {
         org.assertj.core.api.Assertions.assertThat(EventCatalog.isRollbackable("withdraw")).isTrue();
         org.assertj.core.api.Assertions.assertThat(EventCatalog.isRollbackable("transfer-withdraw")).isFalse();
         org.assertj.core.api.Assertions.assertThat(EventCatalog.isRollbackable("transfer-deposit")).isFalse();
+        // A salvage withdraw reuses the withdraw shape but audits a take from
+        // a salvage snapshot; replaying it would duplicate the item (#395).
+        org.assertj.core.api.Assertions.assertThat(EventCatalog.recordClassOf("salvage-withdraw"))
+                .isEqualTo(ContainerWithdrawRecord.class);
+        org.assertj.core.api.Assertions.assertThat(EventCatalog.isRollbackable("salvage-withdraw")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(EventCatalog.isRollbackable("bucket-empty")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(EventCatalog.isRollbackable("bucket-fill")).isTrue();
         // The retired lean pair still decodes historical rows.
         org.assertj.core.api.Assertions.assertThat(EventCatalog.recordClassOf("transfer-out"))
                 .isEqualTo(ItemDropRecord.class);
