@@ -11,9 +11,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import com.destroystokyo.paper.profile.PlayerProfile;
 import com.destroystokyo.paper.profile.ProfileProperty;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.medievalrp.spyglass.api.capture.TileData;
@@ -58,30 +59,101 @@ class TileDataApplierTest {
         verifyNoInteractions(sign);
     }
 
+    // Captures what the applier hands the ResolvableProfile builder (#390),
+    // so a test can assert which parts were set without a running server.
+    private static final class RecordingBuilder {
+        final ResolvableProfile.Builder builder = mock(ResolvableProfile.Builder.class);
+        final ResolvableProfile built = mock(ResolvableProfile.class);
+
+        RecordingBuilder() {
+            when(builder.build()).thenReturn(built);
+        }
+    }
+
+    private static RecordingBuilder applyWithRecordingBuilder(Skull target, String payload) {
+        RecordingBuilder recording = new RecordingBuilder();
+        java.util.function.Supplier<ResolvableProfile.Builder> previous = TileDataApplier.profileBuilder;
+        TileDataApplier.profileBuilder = () -> recording.builder;
+        try {
+            TileDataApplier.apply(target, payload);
+        } finally {
+            TileDataApplier.profileBuilder = previous;
+        }
+        return recording;
+    }
+
     @Test
     void playerHeadRoundTripsProfileAndNoteSound() {
         Skull source = mock(Skull.class);
-        PlayerProfile profile = mock(PlayerProfile.class);
-        when(profile.getId()).thenReturn(OWNER);
-        when(profile.getName()).thenReturn("Notch");
-        when(profile.getProperties()).thenReturn(Set.of(new ProfileProperty("textures", "tex", "sig")));
-        when(source.getPlayerProfile()).thenReturn(profile);
+        ResolvableProfile profile = mock(ResolvableProfile.class);
+        when(profile.uuid()).thenReturn(OWNER);
+        when(profile.name()).thenReturn("Notch");
+        when(profile.properties()).thenReturn(Set.of(new ProfileProperty("textures", "tex", "sig")));
+        when(source.getProfile()).thenReturn(profile);
         when(source.getNoteBlockSound()).thenReturn(NamespacedKey.minecraft("entity.zombie.ambient"));
         String payload = TileData.capture(source);
 
         Skull target = mock(Skull.class);
-        PlayerProfile created = mock(PlayerProfile.class);
-        try (MockedStatic<Bukkit> bukkit = mockStatic(Bukkit.class)) {
-            bukkit.when(() -> Bukkit.createProfile(OWNER, "Notch")).thenReturn(created);
-            TileDataApplier.apply(target, payload);
-        }
+        RecordingBuilder recording = applyWithRecordingBuilder(target, payload);
 
+        verify(recording.builder).uuid(OWNER);
+        verify(recording.builder).name("Notch");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Collection<ProfileProperty>> props = ArgumentCaptor.forClass(Collection.class);
-        verify(created).setProperties(props.capture());
+        verify(recording.builder).addProperties(props.capture());
         assertThat(props.getValue()).containsExactly(new ProfileProperty("textures", "tex", "sig"));
-        verify(target).setPlayerProfile(created);
+        verify(target).setProfile(recording.built);
+        verify(target, never()).setPlayerProfile(any());
         verify(target).setNoteBlockSound(NamespacedKey.minecraft("entity.zombie.ambient"));
+    }
+
+    @Test
+    void textureOnlyHeadIsRestoredWithoutAnIdOrName() {
+        // #390: the old path went through Bukkit.createProfile and came back
+        // with the nil UUID and an empty name. Only the textures are set.
+        Skull target = mock(Skull.class);
+        RecordingBuilder recording = applyWithRecordingBuilder(target,
+                "{\"v\":1,\"profile\":{\"props\":[{\"name\":\"textures\",\"value\":\"tex\"}]}}");
+
+        verify(recording.builder, never()).uuid(any());
+        verify(recording.builder, never()).name(any());
+        verify(recording.builder).addProperties(List.of(new ProfileProperty("textures", "tex", null)));
+        verify(target).setProfile(recording.built);
+    }
+
+    @Test
+    void nameOnlyHeadGetsNoId() {
+        Skull target = mock(Skull.class);
+        RecordingBuilder recording = applyWithRecordingBuilder(target,
+                "{\"v\":1,\"profile\":{\"name\":\"Notch\"}}");
+
+        verify(recording.builder).name("Notch");
+        verify(recording.builder, never()).uuid(any());
+        verify(recording.builder, never()).addProperties(any());
+        verify(target).setProfile(recording.built);
+    }
+
+    @Test
+    void olderPayloadWithNilIdAndEmptyNameKeepsThemAbsent() {
+        // A payload re-captured from a head the old applier restored holds
+        // the invented nil id and empty name; both read as absent.
+        Skull target = mock(Skull.class);
+        RecordingBuilder recording = applyWithRecordingBuilder(target,
+                "{\"v\":1,\"profile\":{\"id\":\"00000000-0000-0000-0000-000000000000\",\"name\":\"\","
+                        + "\"props\":[{\"name\":\"textures\",\"value\":\"tex\",\"sig\":\"s\"}]}}");
+
+        verify(recording.builder, never()).uuid(any());
+        verify(recording.builder, never()).name(any());
+        verify(recording.builder).addProperties(List.of(new ProfileProperty("textures", "tex", "s")));
+    }
+
+    @Test
+    void emptyProfileSetsNothing() {
+        Skull target = mock(Skull.class);
+        RecordingBuilder recording = applyWithRecordingBuilder(target, "{\"v\":1,\"profile\":{}}");
+
+        verifyNoInteractions(recording.builder);
+        verify(target, never()).setProfile(any());
     }
 
     @Test
@@ -197,7 +269,7 @@ class TileDataApplierTest {
         // future key + an unparseable profile id: ignored, other sections still apply
         TileDataApplier.apply(skull, "{\"v\":9,\"future\":{\"x\":1},"
                 + "\"profile\":{\"id\":\"not-a-uuid\"},\"noteSound\":\"minecraft:block.bell.use\"}");
-        verify(skull, never()).setPlayerProfile(any());
+        verify(skull, never()).setProfile(any());
         verify(skull).setNoteBlockSound(NamespacedKey.minecraft("block.bell.use"));
 
         TileDataApplier.apply(target, "{\"v\":1,\"sign\":{\"front\":{\"color\":\"NOT_A_DYE\"}}}");

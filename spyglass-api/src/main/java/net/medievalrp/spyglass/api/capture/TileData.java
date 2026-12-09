@@ -1,10 +1,12 @@
 package net.medievalrp.spyglass.api.capture;
 
-import com.destroystokyo.paper.profile.PlayerProfile;
 import com.destroystokyo.paper.profile.ProfileProperty;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.papermc.paper.block.TileStateInventoryHolder;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
+import java.util.List;
+import java.util.UUID;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import org.bukkit.DyeColor;
@@ -207,18 +209,31 @@ public final class TileData {
         if (!(state instanceof Skull skull)) {
             return;
         }
-        PlayerProfile profile = skull.getPlayerProfile();
-        if (profile != null && (profile.getId() != null || profile.getName() != null
-                || !profile.getProperties().isEmpty())) {
+        // The profile component as stored on the head (#390): uuid and name
+        // are null when the head has none. getPlayerProfile() goes through a
+        // full game profile, which can fill in a nil id / empty name; those
+        // are dropped too, so absent stays absent in the payload.
+        ResolvableProfile profile = skull.getProfile();
+        UUID id = profile == null ? null : profile.uuid();
+        if (id != null && id.getMostSignificantBits() == 0L && id.getLeastSignificantBits() == 0L) {
+            id = null;
+        }
+        String name = profile == null ? null : profile.name();
+        if (name != null && name.isEmpty()) {
+            name = null;
+        }
+        java.util.Collection<ProfileProperty> properties =
+                profile == null || profile.properties() == null ? List.of() : profile.properties();
+        if (id != null || name != null || !properties.isEmpty()) {
             JsonObject json = new JsonObject();
-            if (profile.getId() != null) {
-                json.addProperty("id", profile.getId().toString());
+            if (id != null) {
+                json.addProperty("id", id.toString());
             }
-            if (profile.getName() != null) {
-                json.addProperty("name", profile.getName());
+            if (name != null) {
+                json.addProperty("name", name);
             }
             JsonArray props = new JsonArray();
-            for (ProfileProperty property : profile.getProperties()) {
+            for (ProfileProperty property : properties) {
                 JsonObject prop = new JsonObject();
                 prop.addProperty("name", property.getName());
                 prop.addProperty("value", property.getValue());

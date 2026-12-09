@@ -1,12 +1,12 @@
 package net.medievalrp.spyglass.plugin.rollback;
 
-import com.destroystokyo.paper.profile.PlayerProfile;
 import com.destroystokyo.paper.profile.ProfileProperty;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.papermc.paper.block.TileStateInventoryHolder;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -56,6 +56,10 @@ import org.jetbrains.annotations.Nullable;
 public final class TileDataApplier {
 
     private static final GsonComponentSerializer GSON = GsonComponentSerializer.gson();
+
+    /** Profile builder factory; a seam so tests can run without a server. */
+    static java.util.function.Supplier<ResolvableProfile.Builder> profileBuilder =
+            ResolvableProfile::resolvableProfile;
 
     private TileDataApplier() {
     }
@@ -164,30 +168,47 @@ public final class TileDataApplier {
         }
     }
 
+    // Rebuilds the head's profile component with exactly the parts the
+    // original had (#390). Bukkit.createProfile + setPlayerProfile went
+    // through a full game profile, which always carries an id and a name, so
+    // a texture-only head came back with the nil UUID and an empty name and
+    // no longer matched (or stacked with) unrestored copies. A
+    // ResolvableProfile takes uuid, name and properties independently. The
+    // nil UUID and an empty name, which older payloads re-captured from such
+    // a restored head can hold, are treated as absent.
     private static void profile(Skull skull, JsonObject profileJson) {
         String id = string(profileJson, "id");
         String name = string(profileJson, "name");
         UUID uuid = id == null ? null : UUID.fromString(id);
-        JsonArray props = array(profileJson, "props");
-        if (uuid == null && name == null) {
-            if (props == null || props.isEmpty()) {
-                return;
-            }
-            // Texture-only custom head: Paper needs an id or a name, and
-            // uses the nil UUID for "no id" itself.
-            uuid = new UUID(0L, 0L);
+        if (uuid != null && uuid.getMostSignificantBits() == 0L && uuid.getLeastSignificantBits() == 0L) {
+            uuid = null;
         }
-        PlayerProfile profile = Bukkit.createProfile(uuid, name);
+        if (name != null && name.isEmpty()) {
+            name = null;
+        }
+        JsonArray props = array(profileJson, "props");
+        List<ProfileProperty> properties = new ArrayList<>(props == null ? 0 : props.size());
         if (props != null) {
-            List<ProfileProperty> properties = new ArrayList<>(props.size());
             for (JsonElement element : props) {
                 JsonObject prop = element.getAsJsonObject();
                 properties.add(new ProfileProperty(string(prop, "name"),
                         string(prop, "value"), string(prop, "sig")));
             }
-            profile.setProperties(properties);
         }
-        skull.setPlayerProfile(profile);
+        if (uuid == null && name == null && properties.isEmpty()) {
+            return;
+        }
+        ResolvableProfile.Builder builder = profileBuilder.get();
+        if (uuid != null) {
+            builder.uuid(uuid);
+        }
+        if (name != null) {
+            builder.name(name);
+        }
+        if (!properties.isEmpty()) {
+            builder.addProperties(properties);
+        }
+        skull.setProfile(builder.build());
     }
 
     private static void spawner(BlockState state, JsonObject json) {

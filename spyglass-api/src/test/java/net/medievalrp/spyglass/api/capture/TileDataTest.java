@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.destroystokyo.paper.profile.PlayerProfile;
+import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import com.destroystokyo.paper.profile.ProfileProperty;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -45,11 +45,11 @@ class TileDataTest {
     @Test
     void playerHeadCapturesProfileTexturesAndNoteSound() {
         Skull skull = mock(Skull.class);
-        PlayerProfile profile = mock(PlayerProfile.class);
-        when(profile.getId()).thenReturn(OWNER);
-        when(profile.getName()).thenReturn("Notch");
-        when(profile.getProperties()).thenReturn(Set.of(new ProfileProperty("textures", "tex", "sig")));
-        when(skull.getPlayerProfile()).thenReturn(profile);
+        ResolvableProfile profile = mock(ResolvableProfile.class);
+        when(profile.uuid()).thenReturn(OWNER);
+        when(profile.name()).thenReturn("Notch");
+        when(profile.properties()).thenReturn(Set.of(new ProfileProperty("textures", "tex", "sig")));
+        when(skull.getProfile()).thenReturn(profile);
         when(skull.getNoteBlockSound()).thenReturn(NamespacedKey.minecraft("entity.zombie.ambient"));
 
         JsonObject json = parse(TileData.capture(skull));
@@ -63,6 +63,25 @@ class TileDataTest {
         assertThat(prop.get("value").getAsString()).isEqualTo("tex");
         assertThat(prop.get("sig").getAsString()).isEqualTo("sig");
         assertThat(json.get("noteSound").getAsString()).isEqualTo("minecraft:entity.zombie.ambient");
+    }
+
+    @Test
+    void textureOnlyHeadCapturesNoIdOrName() {
+        // #390: a custom head has textures but no owner id or name; the
+        // payload must not invent either (nil UUID / "" count as absent).
+        Skull skull = mock(Skull.class);
+        ResolvableProfile profile = mock(ResolvableProfile.class);
+        when(profile.uuid()).thenReturn(new UUID(0L, 0L));
+        when(profile.name()).thenReturn("");
+        when(profile.properties()).thenReturn(List.of(new ProfileProperty("textures", "tex", null)));
+        when(skull.getProfile()).thenReturn(profile);
+
+        JsonObject p = parse(TileData.capture(skull)).getAsJsonObject("profile");
+
+        assertThat(p.has("id")).isFalse();
+        assertThat(p.has("name")).isFalse();
+        assertThat(p.getAsJsonArray("props")).hasSize(1);
+        assertThat(p.getAsJsonArray("props").get(0).getAsJsonObject().has("sig")).isFalse();
     }
 
     @Test
