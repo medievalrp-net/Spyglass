@@ -930,8 +930,26 @@ public final class RollbackEngine {
                                 eff.replacement() == null ? null : eff.replacement().material());
                     }
                 }
-                batch.add(new ChunkWork(world, cx, cz, cursor, chunkEnd, ctx, ticketAdded,
-                        cellSkips));
+                ChunkWork chunkWork = new ChunkWork(world, cx, cz, cursor, chunkEnd, ctx,
+                        ticketAdded, cellSkips);
+                // Detach the tickers of block entities on cells the worker
+                // will overwrite, so none ticks on a mismatched block before
+                // the post phase prunes it (#394). After onChunkResolved,
+                // which must see the world untouched.
+                final int first = cursor;
+                final int end = chunkEnd;
+                final String[] skips = cellSkips;
+                chunkWork.pausedTickers = ChunkDirectWriter.pauseTickers(ctx,
+                        new WrittenCells(world.getMinHeight(), cells -> {
+                            for (int j = first; j < end; j++) {
+                                if (skips != null && skips[j - first] != null) {
+                                    continue;
+                                }
+                                BlockLocation l = blockReplaceEffects.get(j).location();
+                                cells.add(l.x(), l.y(), l.z());
+                            }
+                        }));
+                batch.add(chunkWork);
                 if (!chunkLoaded) {
                     loadsThisHop++;
                 }
@@ -956,6 +974,7 @@ public final class RollbackEngine {
             // never reach applyChunkPostMain (which releases their tickets),
             // so free them here before failing the job (#127).
             for (ChunkWork w : batch) {
+                ChunkDirectWriter.resumeTickers(w.ctx, w.pausedTickers);
                 if (w.ticketAdded && ticketHolder != null) {
                     try {
                         w.world.removePluginChunkTicket(w.cx, w.cz, ticketHolder);
@@ -1184,6 +1203,10 @@ public final class RollbackEngine {
                 salvageHook.onChunkWritten(world, work.cx, work.cz);
             }
         } finally {
+            // Rebind the tickers paused before the write for every entity
+            // that survived the prune (#394); always, so a failed post step
+            // never leaves a furnace or hopper frozen.
+            ChunkDirectWriter.resumeTickers(work.ctx, work.pausedTickers);
             if (work.ticketAdded && chunkTicketHolder != null) {
                 try {
                     world.removePluginChunkTicket(work.cx, work.cz, chunkTicketHolder);
@@ -1209,6 +1232,9 @@ public final class RollbackEngine {
         final ChunkDirectWriter.ChunkContext ctx;
         final boolean ticketAdded;
         final String[] cellSkips;
+        // Block entities whose tickers were detached for this chunk's
+        // writes (#394); set and read on the main thread only.
+        java.util.List<Object> pausedTickers = java.util.List.of();
         volatile BlockData[] writes;
         volatile BitSet nonSimpleMask;
 
@@ -1408,6 +1434,21 @@ public final class RollbackEngine {
                     }
                 }
                 ColChunk colChunk = new ColChunk(cx, cz, cursor, rangeEnd, ctx, ticketAdded, skipMask);
+                // Detach tickers on cells about to be overwritten off-main
+                // (#394); see the mirror in applyChunkBatchParallel.
+                final int first = cursor;
+                final int end = rangeEnd;
+                final BitSet skips = skipMask;
+                colChunk.pausedTickers = ChunkDirectWriter.pauseTickers(ctx,
+                        new WrittenCells(world.getMinHeight(), cells -> {
+                            for (int k = first; k < end; k++) {
+                                if (skips != null && skips.get(k - first)) {
+                                    continue;
+                                }
+                                int cellIdx = order[k];
+                                cells.add(cols.x(cellIdx), cols.y(cellIdx), cols.z(cellIdx));
+                            }
+                        }));
                 colChunk.protectedCells = protectedHere;
                 colChunk.containerCells = containersHere;
                 batch.add(colChunk);
@@ -1433,6 +1474,7 @@ public final class RollbackEngine {
             // in the batch (their post phase never runs to release them), then
             // rethrow so the guarded caller fails the job (#127).
             for (ColChunk cc : batch) {
+                ChunkDirectWriter.resumeTickers(cc.ctx, cc.pausedTickers);
                 if (cc.ticketAdded && ticketHolder != null) {
                     try {
                         world.removePluginChunkTicket(cc.cx, cc.cz, ticketHolder);
@@ -1507,6 +1549,9 @@ public final class RollbackEngine {
                         postFailure = t;
                     }
                 } finally {
+                    // Rebind tickers paused before the write for entities
+                    // the prune kept (#394), whatever happened above.
+                    ChunkDirectWriter.resumeTickers(cc.ctx, cc.pausedTickers);
                     // Always release the pinned chunk, even if the post step
                     // above threw -- otherwise a finishChunk failure leaks the
                     // ticket for the life of the world (#127).
@@ -1669,6 +1714,45 @@ public final class RollbackEngine {
         cc.unparseable = unparse;
     }
 
+    /**
+     * The cells one chunk's pending writes touch, built only when asked
+     * (#394): {@link ChunkDirectWriter#pauseTickers} consults it once per
+     * block entity in the chunk, so a chunk without block entities never
+     * builds it. Keyed by (y - minY, z & 15, x & 15) in one bit set.
+     */
+    static final class WrittenCells implements ChunkDirectWriter.CellTest {
+        private final int minY;
+        private final java.util.function.Consumer<WrittenCells> fill;
+        private BitSet bits;
+
+        WrittenCells(int minY, java.util.function.Consumer<WrittenCells> fill) {
+            this.minY = minY;
+            this.fill = fill;
+        }
+
+        void add(int x, int y, int z) {
+            int key = key(x, y, z);
+            if (key >= 0) {
+                bits.set(key);
+            }
+        }
+
+        @Override
+        public boolean test(int x, int y, int z) {
+            if (bits == null) {
+                bits = new BitSet();
+                fill.accept(this);
+            }
+            int key = key(x, y, z);
+            return key >= 0 && bits.get(key);
+        }
+
+        private int key(int x, int y, int z) {
+            int dy = y - minY;
+            return dy < 0 ? -1 : (dy << 8) | ((z & 15) << 4) | (x & 15);
+        }
+    }
+
     // One chunk's columnar work unit: the [from, rangeEnd) slice of the
     // sorted order that lands in (cx, cz). counts are filled by the worker
     // (ctx != null) or the main fallback (ctx == null) before being summed.
@@ -1690,6 +1774,9 @@ public final class RollbackEngine {
         // entities a palette write skips (#289). Written by exactly one
         // worker, read after its future completes.
         java.util.List<int[]> tileCells;
+        // Block entities whose tickers were detached for this chunk's
+        // writes (#394); set and read on the main thread only.
+        java.util.List<Object> pausedTickers = java.util.List.of();
 
         ColChunk(int cx, int cz, int from, int rangeEnd,
                  ChunkDirectWriter.ChunkContext ctx, boolean ticketAdded,

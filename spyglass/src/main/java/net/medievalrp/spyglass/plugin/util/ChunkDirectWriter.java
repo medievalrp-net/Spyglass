@@ -79,6 +79,16 @@ public final class ChunkDirectWriter {
     private static Method blockPosGetY;
     private static Method blockPosGetZ;
 
+    // Block-entity ticker pause (#394) - optional on top of the lifecycle
+    // group. LevelChunk's private removeBlockEntityTicker /
+    // updateBlockEntityTicker; when either lookup fails the pause is a
+    // no-op and the rollback behaves as before (vanilla logs "invalid for
+    // ticking" once for a ticking entity caught between write and prune).
+    private static volatile boolean tickerPauseAvailable;
+    private static Method levelChunkRemoveBlockEntityTicker;
+    private static Method levelChunkUpdateBlockEntityTicker;
+    private static Method blockEntityIsRemoved;
+
     private ChunkDirectWriter() {
     }
 
@@ -387,6 +397,85 @@ public final class ChunkDirectWriter {
         }
     }
 
+    /** World coordinates of a cell a pending palette write will touch. */
+    @FunctionalInterface
+    public interface CellTest {
+        boolean test(int x, int y, int z);
+    }
+
+    /**
+     * Stop the ticker of every block entity in this chunk sitting on a cell
+     * {@code written} reports, before its palette write runs off the main
+     * thread (#394). Between that write and the main-thread prune, a
+     * ticking entity (spawner, campfire, beacon, furnace, hopper) would
+     * otherwise tick on a block that no longer matches it, and vanilla logs
+     * "Block entity ... invalid for ticking". Only the ticker is detached:
+     * the entity stays registered, so containers, views and the salvage
+     * hook see exactly what they did before. {@link #resumeTickers} rebinds
+     * the survivors after the prune. Main thread only. Returns opaque
+     * handles for {@link #resumeTickers}; empty when nothing was paused or
+     * the handles are unavailable.
+     */
+    public static java.util.List<Object> pauseTickers(ChunkContext ctx, CellTest written) {
+        if (ctx == null || written == null || !tickerPauseAvailable) {
+            return java.util.List.of();
+        }
+        try {
+            java.util.Map<?, ?> blockEntities =
+                    (java.util.Map<?, ?>) chunkBlockEntitiesField.get(ctx.levelChunk);
+            if (blockEntities == null || blockEntities.isEmpty()) {
+                return java.util.List.of();
+            }
+            java.util.List<Object> paused = new java.util.ArrayList<>(0);
+            for (Object pos : blockEntities.keySet()) {
+                if (written.test((int) blockPosGetX.invoke(pos),
+                        (int) blockPosGetY.invoke(pos), (int) blockPosGetZ.invoke(pos))) {
+                    paused.add(pos);
+                }
+            }
+            // Detach after the scan, like the prune's removal pass.
+            for (Object pos : paused) {
+                levelChunkRemoveBlockEntityTicker.invoke(ctx.levelChunk, pos);
+            }
+            return paused;
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "Spyglass block-entity ticker pause failed", t);
+            return java.util.List.of();
+        }
+    }
+
+    /**
+     * Rebind the ticker of every entity {@link #pauseTickers} detached that
+     * is still registered after the writes and the prune (its cell kept a
+     * matching block, or the write was skipped). Pruned entities are gone
+     * and stay untouched. Idempotent per entity. Main thread only.
+     */
+    public static void resumeTickers(ChunkContext ctx, java.util.List<Object> paused) {
+        if (ctx == null || paused == null || paused.isEmpty() || !tickerPauseAvailable) {
+            return;
+        }
+        try {
+            java.util.Map<?, ?> blockEntities =
+                    (java.util.Map<?, ?>) chunkBlockEntitiesField.get(ctx.levelChunk);
+            if (blockEntities == null) {
+                return;
+            }
+            for (Object pos : paused) {
+                Object blockEntity = blockEntities.get(pos);
+                if (blockEntity == null || (boolean) blockEntityIsRemoved.invoke(blockEntity)) {
+                    continue;
+                }
+                try {
+                    levelChunkUpdateBlockEntityTicker.invoke(ctx.levelChunk, blockEntity);
+                } catch (Throwable perEntity) {
+                    LOG.log(Level.FINE, "Spyglass block-entity ticker resume failed", perEntity);
+                }
+            }
+        } catch (Throwable t) {
+            LOG.log(Level.FINE, "Spyglass block-entity ticker resume failed", t);
+        }
+    }
+
     /**
      * Make sure the cell at {@code (x, y, z)} has a block entity of the
      * right type for its current palette state - the create half of the
@@ -558,6 +647,19 @@ public final class ChunkDirectWriter {
                 baseContainerBlockEntityClass = Class.forName(
                         "net.minecraft.world.level.block.entity.BaseContainerBlockEntity");
                 beLifecycleAvailable = true;
+                try {
+                    levelChunkRemoveBlockEntityTicker = findMethod(levelChunkClass,
+                            "removeBlockEntityTicker", blockPosClass);
+                    levelChunkUpdateBlockEntityTicker = findMethod(levelChunkClass,
+                            "updateBlockEntityTicker", blockEntityClass);
+                    blockEntityIsRemoved = findMethod(blockEntityClass, "isRemoved");
+                    tickerPauseAvailable = true;
+                } catch (Throwable tickerFail) {
+                    // Optional: without it a ticking entity may log "invalid
+                    // for ticking" once during a rollback (#394). Harmless.
+                    tickerPauseAvailable = false;
+                    LOG.log(Level.FINE, "Spyglass block-entity ticker pause unavailable", tickerFail);
+                }
             } catch (Throwable beFail) {
                 beLifecycleAvailable = false;
                 LOG.log(Level.WARNING,
