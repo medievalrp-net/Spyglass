@@ -128,6 +128,27 @@ public final class EntityDeathListener implements RecordingListener {
         preDeath.put(victim.getUniqueId(), new PreDeathSnapshot(nbt, now));
     }
 
+    /**
+     * Whether {@link #onEntityDeath} files this death as a player kill (killer
+     * type {@code player}): Bukkit's killer, else a player that dealt the
+     * last hit directly or with a projectile. Only those deaths are
+     * resurrected (#284); {@link EntityBreakListener} uses the same test so an
+     * armor stand comes back through exactly one record (#399).
+     */
+    static boolean killedByPlayer(LivingEntity victim) {
+        if (victim.getKiller() != null) {
+            return true;
+        }
+        if (victim.getLastDamageCause() instanceof EntityDamageByEntityEvent byEntity) {
+            Entity damager = byEntity.getDamager();
+            if (damager instanceof Projectile projectile && projectile.getShooter() instanceof Entity shooter) {
+                damager = shooter;
+            }
+            return damager instanceof Player;
+        }
+        return false;
+    }
+
     /** Players and hostile mobs are never resurrected (#284), so they are never snapshotted. */
     static boolean resurrectable(LivingEntity entity) {
         return !(entity instanceof Player) && !(entity instanceof Monster) && !(entity instanceof Boss);

@@ -2186,6 +2186,11 @@ public final class RollbackEngine {
         if (!includeEntities) {
             return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported(ENTITIES_SKIP));
         }
+        // A chest minecart or chest boat is a container on wheels (#399):
+        // its cargo comes back only with --containers, like a chest's.
+        if (!includeContainers && EntityRestoration.isStorageVehicle(effect.entityType())) {
+            return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported(CONTAINERS_SKIP));
+        }
         Optional<World> world = BlockLocations.resolveWorld(effect.location());
         if (world.isEmpty()) {
             return new RollbackResult.Skipped(effect, new RollbackReason.InvalidLocation(effect.location()));
@@ -2302,6 +2307,9 @@ public final class RollbackEngine {
     private RollbackResult applyEntityRemove(RollbackEffect.EntityRemove effect) {
         if (!includeEntities) {
             return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported(ENTITIES_SKIP));
+        }
+        if (!includeContainers && EntityRestoration.isStorageVehicle(effect.entityType())) {
+            return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported(CONTAINERS_SKIP));
         }
         if (effect.entityId() == null || effect.entityId().isBlank()) {
             return new RollbackResult.Skipped(effect, new RollbackReason.NotSupported("No entity id."));

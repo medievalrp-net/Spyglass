@@ -148,6 +148,16 @@ Narrow it with `e:painting`, `e:item_frame` or `e:glow_item_frame`. Frames and p
 
 Without `--entities` the rollback leaves paintings and frames alone.
 
+## Armor stands, minecarts and boats
+
+An armor stand broken by an explosion, fire, a mob or anything else but a player's hand is logged as `armor-stand-break`; one a player knocked down is a `death`, as before. A minecart, boat or raft that was destroyed is logged as `vehicle-break`, cargo included. Both count as whoever caused it, the same way as the blocks around them (the player who lit the TNT, or `c:tnt`, `c:creeper`), so the rollback that repairs the crater brings them back when you add `--entities`:
+
+```
+/sg rollback c:tnt t:1h r:30 --entities --containers
+```
+
+Armor stands come back with their pose, gear and name. A chest or hopper minecart or chest boat holds items, so like a chest it also needs `--containers`; without it, it stays gone. Each comes back once, and `/sg undo` removes it again.
+
 ## Read a player's chat
 
 ```

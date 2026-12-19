@@ -474,6 +474,9 @@ public final class SpyglassPlugin extends JavaPlugin {
                         task -> getServer().getScheduler().runTask(this, task)),
                 new net.medievalrp.spyglass.plugin.listener.entity.HangingListener(recorder, support,
                         task -> getServer().getScheduler().runTask(this, task)),
+                // Armor stands and vehicles destroyed by anything (#399).
+                new net.medievalrp.spyglass.plugin.listener.entity.EntityBreakListener(recorder, support,
+                        enabledEvents, task -> getServer().getScheduler().runTask(this, task)),
                 new net.medievalrp.spyglass.plugin.listener.entity.AgeLockListener(recorder, support,
                         task -> getServer().getScheduler().runTask(this, task)),
                 new EntityDoorBreakListener(recorder, support),

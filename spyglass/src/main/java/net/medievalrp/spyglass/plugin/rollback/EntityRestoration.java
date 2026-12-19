@@ -88,6 +88,35 @@ final class EntityRestoration {
     }
 
     /**
+     * Vehicles that carry items: chest and hopper minecarts, chest boats and
+     * rafts (#399). Their cargo is container content, so restoring or removing
+     * one is gated on {@code --containers} like a chest block. Unknown types
+     * and registry failures fall back to the name.
+     */
+    static boolean isStorageVehicle(String entityTypeName) {
+        if (entityTypeName == null || entityTypeName.isBlank()) {
+            return false;
+        }
+        String name = entityTypeName.toLowerCase(Locale.ROOT);
+        int namespace = name.indexOf(':');
+        if (namespace >= 0) {
+            name = name.substring(namespace + 1);
+        }
+        try {
+            EntityType type = org.bukkit.Registry.ENTITY_TYPE.get(NamespacedKey.minecraft(name));
+            Class<?> entityClass = type == null ? null : type.getEntityClass();
+            if (entityClass != null) {
+                return org.bukkit.entity.Vehicle.class.isAssignableFrom(entityClass)
+                        && org.bukkit.inventory.InventoryHolder.class.isAssignableFrom(entityClass);
+            }
+        } catch (Throwable ignored) {
+            // fall through to the name
+        }
+        return name.endsWith("chest_minecart") || name.equals("hopper_minecart")
+                || name.endsWith("chest_boat") || name.endsWith("chest_raft");
+    }
+
+    /**
      * Readies a detached, freshly deserialized entity for spawnAt: tags it
      * with the original id and, for a living entity, clears what killed it.
      * A pre-death snapshot (#381) holds the health before the lethal hit but

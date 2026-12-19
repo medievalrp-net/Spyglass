@@ -101,6 +101,11 @@ public final class EventCatalog {
         // cushion pair, so every backend already persists the snapshot.
         m.put("hanging-place", EntityLifecycleRecord.class);
         m.put("hanging-break", EntityLifecycleRecord.class);
+        // Armor stands broken by anything but a player, and destroyed
+        // minecarts and boats (#399); the same shape again, so they restore
+        // from their snapshot on every backend with no codec change.
+        m.put("armor-stand-break", EntityLifecycleRecord.class);
+        m.put("vehicle-break", EntityLifecycleRecord.class);
         m.put("sulfur-ignite", CustomRecord.class);
         m.put("sulfur-content", CustomRecord.class);
         m.put("sulfur-growth", CustomRecord.class);

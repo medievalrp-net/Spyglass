@@ -20,6 +20,8 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 | `straw-bed-consume` | A straw bed is consumed |
 | `cushion-place` / `cushion-break` | A cushion is placed or removed |
 | `hanging-place` / `hanging-break` | A painting, item frame or glow item frame is hung or taken down: by a player, an explosion, a projectile, or because the block behind it was removed. The item inside a frame is logged separately as `entity-deposit` / `entity-withdraw` |
+| `armor-stand-break` | An armor stand is broken by anything but a player (explosion, fire, mobs...). A player knocking one down is a `death`. Keeps the whole stand, so `rollback --entities` puts it back with its pose and gear |
+| `vehicle-break` | A minecart, boat or raft is destroyed. Keeps the whole vehicle with its cargo; a chest or hopper minecart or chest boat needs `--containers` as well as `--entities` to come back |
 | `sulfur-ignite` / `sulfur-content` / `sulfur-growth` / `sulfur-bucket` | Sulfur blocks are ignited, change contents, grow or are bucketed |
 | `age-lock` | A block's age lock changes |
 | `sign-edit` | A player writes or changes a sign's text. Keeps the old and new text, so a rollback puts the old text back |

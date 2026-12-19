@@ -168,6 +168,38 @@ class EntityRestorationTest {
         verify(horse, never()).setHealth(anyDouble());
     }
 
+    @Test
+    void aChestMinecartNeedsContainersToComeBackOrGo() {
+        RollbackEngine engine = new RollbackEngine();
+        engine.includeInRollback(false, true);
+        RollbackResult skipped = apply(engine,
+                new RollbackEffect.EntitySpawn(AT, "chest_minecart", SNAPSHOT, UUID.randomUUID().toString()));
+        assertThat(reason(skipped)).isEqualTo(RollbackEngine.CONTAINERS_SKIP);
+        engine.includeInRollback(false, true);
+        RollbackResult kept = apply(engine,
+                new RollbackEffect.EntityRemove(AT, "chest_minecart", UUID.randomUUID().toString()));
+        assertThat(reason(kept)).isEqualTo(RollbackEngine.CONTAINERS_SKIP);
+
+        engine.includeInRollback(true, true);
+        assertThat(apply(engine, new RollbackEffect.EntitySpawn(AT, "chest_minecart", SNAPSHOT,
+                UUID.randomUUID().toString()))).isInstanceOf(RollbackResult.Applied.class);
+        // An empty minecart or a plain boat has no cargo: --entities is enough.
+        engine.includeInRollback(false, true);
+        assertThat(apply(engine, new RollbackEffect.EntitySpawn(AT, "minecart", SNAPSHOT,
+                UUID.randomUUID().toString()))).isInstanceOf(RollbackResult.Applied.class);
+    }
+
+    @Test
+    void storageVehiclesAreTheOnesCarryingCargo() {
+        assertThat(EntityRestoration.isStorageVehicle("chest_minecart")).isTrue();
+        assertThat(EntityRestoration.isStorageVehicle("minecraft:hopper_minecart")).isTrue();
+        assertThat(EntityRestoration.isStorageVehicle("oak_chest_boat")).isTrue();
+        assertThat(EntityRestoration.isStorageVehicle("bamboo_chest_raft")).isTrue();
+        assertThat(EntityRestoration.isStorageVehicle("furnace_minecart")).isFalse();
+        assertThat(EntityRestoration.isStorageVehicle("oak_boat")).isFalse();
+        assertThat(EntityRestoration.isStorageVehicle("armor_stand")).isFalse();
+    }
+
     private static String reason(RollbackResult result) {
         assertThat(result).isInstanceOf(RollbackResult.Skipped.class);
         return ((RollbackReason.NotSupported) ((RollbackResult.Skipped) result).reason()).detail();
