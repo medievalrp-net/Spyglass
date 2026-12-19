@@ -87,6 +87,8 @@ Fires nobody lit, like lightning, are logged as `fire`:
 /sg rollback c:fire t:2h r:50
 ```
 
+Fire that spread is logged like the blocks it burned, under the arsonist or as `fire`, so these rollbacks also remove it. You don't have to wait for the fire to go out: a rollback puts out any fire still burning in the area it restores (and one block around it) before it writes, and keeps fire from spreading there while it runs. Fire on netherrack, magma or other blocks that burn forever, and soul fire, are left alone. Putting the fire out is not undone by `/sg undo`.
+
 ## Floods, mobs and pistons
 
 Blocks washed away by water or lava are logged as `flow`. If a player poured the source with a bucket, the flow counts as that player, so rolling back their name puts the torches and crops back too:

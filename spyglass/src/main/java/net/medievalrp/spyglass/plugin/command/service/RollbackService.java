@@ -593,6 +593,12 @@ public final class RollbackService {
                         net.medievalrp.spyglass.api.query.Flag.INCLUDE_ENTITIES);
                 RollbackEngine.ApplyCounts counts = new RollbackEngine.ApplyCounts();
                 List<RollbackResult> complexResults = List.of();
+                // Fire still burning where this window restores blocks is put
+                // out first, in the same main-thread task that starts the
+                // writes, so it cannot catch them again (#400). Rollback
+                // direction only; once per world per window.
+                Set<UUID> fireSwept = new HashSet<>();
+                Map<UUID, int[]> windowBoxes = window.boxes();
                 try {
                     for (Map.Entry<UUID, BlockColumns> worldCols : window.columnsByWorld().entrySet()) {
                         BlockColumns cols = worldCols.getValue();
@@ -600,9 +606,13 @@ public final class RollbackService {
                             continue;
                         }
                         UUID worldId = worldCols.getKey();
+                        boolean sweep = rollbackDirection && fireSwept.add(worldId);
                         java.util.concurrent.CompletableFuture<RollbackEngine.ApplyCounts> fut =
                                 new java.util.concurrent.CompletableFuture<>();
                         support.onMainThread(() -> {
+                                if (sweep) {
+                                    sweepFire(worldId, windowBoxes.get(worldId));
+                                }
                                 engine.protectMaterials(protectedMaterials);
                                 engine.includeInRollback(includeContainers, includeEntities);
                                 engine.applyColumnsChunked(worldId, cols, sender, support, batchSize, cancelFlag)
@@ -617,7 +627,18 @@ public final class RollbackService {
                         java.util.concurrent.CompletableFuture<List<RollbackResult>> fut =
                                 new java.util.concurrent.CompletableFuture<>();
                         List<RollbackEffect> complex = window.complex();
+                        Set<UUID> sweepWorlds = new HashSet<>();
+                        if (rollbackDirection) {
+                            for (UUID worldId : windowBoxes.keySet()) {
+                                if (fireSwept.add(worldId)) {
+                                    sweepWorlds.add(worldId);
+                                }
+                            }
+                        }
                         support.onMainThread(() -> {
+                                for (UUID worldId : sweepWorlds) {
+                                    sweepFire(worldId, windowBoxes.get(worldId));
+                                }
                                 engine.protectMaterials(protectedMaterials);
                                 engine.includeInRollback(includeContainers, includeEntities);
                                 engine.applyAllChunked(complex, sender, support, batchSize, cancelFlag)
@@ -833,6 +854,25 @@ public final class RollbackService {
         }
         if (mode == RollbackMode.ROLLBACK && !replayOp && !cancelFlag.get()) {
             hintUnattributedEnvironment(sender, request, job.query);
+        }
+    }
+
+    /**
+     * Main thread: put out fire in a window's box before its writes (#400).
+     * Best-effort - a failure only leaves the fire, never fails the rollback.
+     */
+    private void sweepFire(UUID worldId, @org.jetbrains.annotations.Nullable int[] box) {
+        if (box == null) {
+            return;
+        }
+        try {
+            org.bukkit.World world = Bukkit.getWorld(worldId);
+            if (world != null) {
+                net.medievalrp.spyglass.plugin.rollback.FireSweep.extinguish(world,
+                        box[0], box[1], box[2], box[3], box[4], box[5]);
+            }
+        } catch (RuntimeException ex) {
+            logger.warning("Spyglass fire sweep failed (rollback unaffected): " + ex);
         }
     }
 
