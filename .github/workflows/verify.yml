@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        minecraft: ['26.1.2', '26.2', '26.3']
+        minecraft: ['26.1.2', '26.2', '26.3', '26.4', '26.4.1']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

@@ -5,7 +5,7 @@
 <h1 align="center">Spyglass</h1>
 
 <p align="center">
-  Logging and rollback for Paper 26.1.2, 26.2 and 26.3.<br>
+  Logging and rollback for Paper 26.1.2 through 26.4.1.<br>
   See who changed what, search it in seconds, and roll back griefing without lagging the server.
 </p>
 
@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img alt="Paper 26.1.2 to 26.3" src="https://img.shields.io/badge/Paper-26.1.2%20%E2%80%93%2026.3-f0f0f0?style=flat-square">
+  <img alt="Paper 26.1.2 to 26.4.1" src="https://img.shields.io/badge/Paper-26.1.2%20%E2%80%93%2026.4.1-f0f0f0?style=flat-square">
   <img alt="Java 25" src="https://img.shields.io/badge/Java-25-f0f0f0?style=flat-square">
   <a href="https://central.sonatype.com/artifact/net.medievalrp/spyglass-api"><img alt="Maven Central" src="https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Frepo1.maven.org%2Fmaven2%2Fnet%2Fmedievalrp%2Fspyglass-api%2Fmaven-metadata.xml&label=API&style=flat-square"></a>
   <a href="https://github.com/medievalrp-net/Spyglass/actions/workflows/verify.yml"><img alt="Build" src="https://img.shields.io/github/actions/workflow/status/medievalrp-net/Spyglass/verify.yml?branch=main&style=flat-square&label=build"></a>

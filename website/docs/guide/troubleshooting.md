@@ -28,7 +28,7 @@ Some hosts block outgoing connections. Use `Spyglass-<version>-shaded.jar` inste
 ## Spyglass refuses to start
 
 - **"Unsupported API version":** your Paper is older than 26.1.2. Use the [1.0.13 release](https://github.com/medievalrp-net/Spyglass/releases/tag/v1.0.13) for 1.21.11.
-- **A Minecraft version error:** Spyglass only starts on the versions it was built for (26.1.2, 26.2 and 26.3). Check for a newer release.
+- **A Minecraft version error:** Spyglass only starts on the versions it was built for (26.1.2, 26.2, 26.3, 26.4 and 26.4.1). Check for a newer release.
 - **A database error:** check the connection details for your backend in `config.conf`. See [Choosing a database](databases.md).
 
 ## "In-game only" errors

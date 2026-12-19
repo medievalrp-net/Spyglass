@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- **Paper** 26.1.2, 26.2 or 26.3
+- **Paper** 26.1.2, 26.2, 26.3, 26.4 or 26.4.1
 - **Java 25**
 - Recommended: a **ClickHouse** server for storage
 - Optional: **WorldEdit** 7.3+ or **FastAsyncWorldEdit** 2.15+, to log WorldEdit edits and to search inside a selection

@@ -52,6 +52,8 @@ val targets = mapOf(
     "26.1.2" to "26.1.2.build.74-stable",
     "26.2" to "26.2.build.129-stable",
     "26.3" to "26.3.build.38-alpha",
+    "26.4" to "26.4.build.71-alpha",
+    "26.4.1" to "26.4.1.build.75-alpha",
 )
 val paperApiVersion = targets[minecraftTarget]
     ?: error("Unsupported minecraftTarget '$minecraftTarget'; choose ${targets.keys}")
