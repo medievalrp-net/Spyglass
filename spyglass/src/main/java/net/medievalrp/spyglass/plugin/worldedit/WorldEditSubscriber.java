@@ -175,6 +175,9 @@ public final class WorldEditSubscriber {
         // still-standing sand cell — O(N²) audit events for a single //set 0
         // over a sand silo.
         private final Set<Long> cascadedAbove = new HashSet<>();
+        // Neighbours WorldEdit's own side effects may change without a
+        // setBlock of their own (#401); resolved into records below.
+        private final SideEffectWatch sideEffects;
         private List<Pending> buffer = new ArrayList<>();
         // A next-tick drain is queued. Coalesces a whole edit's worth of
         // setBlock calls (vanilla WE runs them synchronously within the tick)
@@ -189,6 +192,7 @@ public final class WorldEditSubscriber {
             this.world = world;
             this.worldId = world.getUID();
             this.worldName = world.getName();
+            this.sideEffects = new SideEffectWatch(world);
         }
 
         @Override
@@ -197,6 +201,14 @@ public final class WorldEditSubscriber {
             int x = position.x();
             int y = position.y();
             int z = position.z();
+            Instant occurred = support.now();
+
+            // A neighbour remembered by an earlier write that a side effect
+            // already changed: its captured state is the real before (#401).
+            SideEffectWatch.Change sideChange = sideEffects.claim(x, y, z);
+            if (sideChange != null) {
+                buffer.add(pendingOf(sideChange));
+            }
 
             // The before-state: WorldEdit's own immutable read, NBT included.
             // Cheaper than a Bukkit getState() and — being immutable — safe to
@@ -212,7 +224,12 @@ public final class WorldEditSubscriber {
             // no second world read is needed (the block parameter is the after).
             BaseBlock weAfter = block.toBaseBlock();
             boolean afterTile = isTileEntity(weAfter);
-            Instant occurred = support.now();
+            // A material change can knock out attached blocks and pair
+            // halves through WorldEdit's neighbour side effects, which run
+            // below this extent. Remember them while they are intact (#401).
+            if (weBefore.getBlockType() != weAfter.getBlockType()) {
+                sideEffects.watchAround(x, y, z, occurred);
+            }
 
             var sulfurDependents = player != null && weAfter.getBlockType().getMaterial().isAir()
                     && !weBefore.getBlockType().getMaterial().isAir()
@@ -273,13 +290,35 @@ public final class WorldEditSubscriber {
             try {
                 Bukkit.getScheduler().runTask(plugin, () -> {
                     drainScheduled = false;
+                    resolveSideEffects();
                     drain();
                 });
             } catch (IllegalPluginAccessException disabling) {
                 // Plugin disabling — scheduler refuses new tasks. Drain now.
                 drainScheduled = false;
+                resolveSideEffects();
                 drain();
             }
+        }
+
+        /** The edit is over (next tick): log every remembered neighbour a
+         *  side effect changed (#401). Main thread. */
+        private void resolveSideEffects() {
+            for (SideEffectWatch.Change change : sideEffects.resolve()) {
+                buffer.add(pendingOf(change));
+            }
+        }
+
+        /** A side-effect change as a buffered cell: both sides are already
+         *  Bukkit captures, finished here (rare, a handful per edit). */
+        private Pending pendingOf(SideEffectWatch.Change change) {
+            BlockSnapshot before = BlockSnapshots.finishCapture(change.before());
+            BlockData now = change.after();
+            BlockSnapshot after = net.medievalrp.spyglass.plugin.util.PendingBlockChecks.isAir(now.getMaterial())
+                    ? BlockSnapshots.air()
+                    : BlockSnapshots.finishCapture(BlockSnapshots.plainCapture(now.getMaterial(), now));
+            return new Pending(change.x(), change.y(), change.z(), change.occurred(),
+                    before, null, after, null);
         }
 
         /** Hand the current buffer to the build dispatcher and start a fresh

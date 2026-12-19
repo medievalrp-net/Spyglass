@@ -186,6 +186,8 @@ WorldEdit's own `//undo` is the quickest fix. Once its history is gone, for exam
 /sg rollback p:Builder t:1h -we
 ```
 
+Blocks a WorldEdit edit knocked out without writing them itself, like a torch on a wall it replaced or the other half of a bed or door, are logged as part of the edit, so the rollback puts them back too. This needs vanilla WorldEdit; FastAsyncWorldEdit logs only the cells it writes.
+
 ## Undo a rollback that went wrong
 
 ```

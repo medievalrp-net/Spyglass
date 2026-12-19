@@ -202,7 +202,24 @@ public final class BlockDependents {
         return false;
     }
 
+    /**
+     * {@link #styleOf} per material ordinal, filled on first use. WorldEdit
+     * asks for the six neighbours of every cell an edit changes (#401), so
+     * the tag lookups and name compares are paid once per material instead.
+     * Racy but benign: every writer stores the same answer.
+     */
+    private static final Style[] STYLE_CACHE = new Style[Material.values().length];
+
     public static Style styleOf(Material material) {
+        Style cached = STYLE_CACHE[material.ordinal()];
+        if (cached == null) {
+            cached = classify(material);
+            STYLE_CACHE[material.ordinal()] = cached;
+        }
+        return cached;
+    }
+
+    private static Style classify(Material material) {
         if (material.name().equals("SULFUR_SPIKE")) return Style.SPIKE;
         // ALL — attaches to any face
         if (Tag.BUTTONS.isTagged(material) || material == Material.LEVER) {
