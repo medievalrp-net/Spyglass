@@ -613,6 +613,9 @@ public final class RollbackService {
                                 if (sweep) {
                                     sweepFire(worldId, windowBoxes.get(worldId));
                                 }
+                                if (rollbackDirection) {
+                                    drainFlow(worldId, cols, windowBoxes.get(worldId));
+                                }
                                 engine.protectMaterials(protectedMaterials);
                                 engine.includeInRollback(includeContainers, includeEntities);
                                 engine.applyColumnsChunked(worldId, cols, sender, support, batchSize, cancelFlag)
@@ -854,6 +857,26 @@ public final class RollbackService {
         }
         if (mode == RollbackMode.ROLLBACK && !replayOp && !cancelFlag.get()) {
             hintUnattributedEnvironment(sender, request, job.query);
+        }
+    }
+
+    /**
+     * Main thread: when this window removes a water or lava source, drain the
+     * flow it fed first, so the blocks it washed away and this window
+     * restores are not washed away again (#397). Best-effort.
+     */
+    private void drainFlow(UUID worldId, BlockColumns cols, @org.jetbrains.annotations.Nullable int[] box) {
+        if (box == null) {
+            return;
+        }
+        try {
+            org.bukkit.World world = Bukkit.getWorld(worldId);
+            if (world != null) {
+                net.medievalrp.spyglass.plugin.rollback.FluidSweep.drain(world, cols,
+                        box[0], box[1], box[2], box[3], box[4], box[5]);
+            }
+        } catch (RuntimeException ex) {
+            logger.warning("Spyglass flow drain failed (rollback unaffected): " + ex);
         }
     }
 
