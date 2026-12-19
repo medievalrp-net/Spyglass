@@ -63,8 +63,9 @@ import org.jetbrains.annotations.ApiStatus;
  * {@code flow:lava}; otherwise the source is the environment {@code water} /
  * {@code lava}. Ownership is in memory only: it is lost on restart, an entry is
  * forgotten {@link #OWNER_TTL_MS} after its fluid last flowed, and tracking
- * stops growing past {@link #MAX_OWNED_CELLS} cells. Fluid from dispensers,
- * natural springs and rollback is never attributed to a player. Blocks burned
+ * stops growing past {@link #MAX_OWNED_CELLS} cells. Fluid a dispenser pours
+ * counts as the player who loaded it, when known ({@link #trackOwner}, #397).
+ * Natural springs and rollback are never attributed to a player. Blocks burned
  * by lava-lit fire stay with the ignite/burn listeners.
  */
 @ApiStatus.Internal
@@ -119,6 +120,18 @@ public final class FluidFlowListener implements RecordingListener {
         }
         owners.put(BlockLocations.fromBlock(event.getBlock()),
                 new Owner(event.getPlayer().getUniqueId(), event.getPlayer().getName(), clock.getAsLong()));
+    }
+
+    /**
+     * Remember a player as the owner of a source poured some other way than a
+     * player's bucket (a dispenser they loaded, #397), so what its flow washes
+     * away is filed under them. Non-player sources are ignored.
+     */
+    public void trackOwner(BlockLocation location, Source source) {
+        if (source == null || source.playerId() == null || owners.size() >= MAX_OWNED_CELLS) {
+            return;
+        }
+        owners.put(location, new Owner(source.playerId(), source.playerName(), clock.getAsLong()));
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

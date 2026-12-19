@@ -10,7 +10,7 @@ Every record has an event type. Use these names with `a:`, like `/sg search a:br
 | `place` | A block is placed, by a player or a mob (an enderman setting a block down). Also blocks a player changes with an item: stripped logs, tilled farmland, paths, waxed or scraped copper |
 | `decay` / `form` / `grow` | Leaves decay, blocks form (ice, concrete, cobblestone...), crops and trees grow |
 | `ignite` | A fire starts. Later burned blocks link back to it |
-| `bucket-empty` / `bucket-fill` | Water, lava and other fluids are poured or scooped with a bucket |
+| `bucket-empty` / `bucket-fill` | Water, lava and other fluids are poured or scooped with a bucket, by a player or a dispenser |
 | `use` | A block is right-clicked (doors, buttons, levers...) |
 | `useSign` | A sign is used |
 | `brush` | Suspicious sand or gravel is brushed |

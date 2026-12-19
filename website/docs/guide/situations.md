@@ -105,6 +105,12 @@ Flows Spyglass can't trace to a player are logged as `water` or `lava`:
 /sg rollback c:water t:1h r:30
 ```
 
+Water, lava and powder snow a dispenser pours are logged as `bucket-empty`, and fluid it scoops up with an empty bucket as `bucket-fill`, under the player who last put buckets into that dispenser by hand, or as `dispenser` when Spyglass can't tell (a hopper filled it, or the server restarted since). What the flow washes away counts as the same player. Rolling back removes the poured source; the fluid that flowed out of it then drains away by itself, which takes a few seconds for water and up to a minute for a long lava flow.
+
+```
+/sg rollback c:dispenser t:1h r:30
+```
+
 Blocks changed by mobs are logged under the mob, and blocks moved by pistons under `piston`:
 
 ```

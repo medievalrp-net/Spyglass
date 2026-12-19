@@ -411,6 +411,11 @@ public final class SpyglassPlugin extends JavaPlugin {
         // Every recording listener in one list. `events()` declares the event
         // names each emits; we register with Bukkit only when at least one is
         // enabled in config.
+        // Blocks destroyed by water and lava flow (#380). Built up front: the
+        // dispenser bucket listener hands it the loader of a poured source.
+        net.medievalrp.spyglass.plugin.listener.environment.FluidFlowListener fluidFlowListener =
+                new net.medievalrp.spyglass.plugin.listener.environment.FluidFlowListener(
+                        recorder, support, deferredSerializer);
         List<RecordingListener> listeners = new java.util.ArrayList<>(List.of(
                 new BlockBreakListener(recorder, support, deferredSerializer),
                 new MultiBlockBreakListener(recorder, support),
@@ -425,6 +430,9 @@ public final class SpyglassPlugin extends JavaPlugin {
                 // place/break records; per-event gated on enabledEvents like the
                 // hopper listener since one listener carries both toggles.
                 new BucketListener(recorder, support, deferredSerializer, enabledEvents),
+                // The same records for fluid a dispenser pours or scoops (#397).
+                new net.medievalrp.spyglass.plugin.listener.block.DispenserBucketListener(recorder, support,
+                        deferredSerializer, enabledEvents, this, fluidFlowListener::trackOwner),
                 new FallingBlockLandListener(recorder, support),
                 new ContainerTransactionListener(recorder, support, deferredSerializer,
                         task -> getServer().getScheduler().runTask(this, task)),
@@ -484,9 +492,7 @@ public final class SpyglassPlugin extends JavaPlugin {
                 recorder, support, deferredSerializer, enabledEvents));
         // Sign edits (#378).
         listeners.add(new net.medievalrp.spyglass.plugin.listener.block.SignEditListener(recorder, support));
-        // Blocks destroyed by water and lava flow (#380).
-        listeners.add(new net.medievalrp.spyglass.plugin.listener.environment.FluidFlowListener(
-                recorder, support, deferredSerializer));
+        listeners.add(fluidFlowListener);
         // Piston moves, coalesced and capped per chunk (#384).
         pistonListener = new net.medievalrp.spyglass.plugin.listener.environment.PistonListener(
                 recorder, support, deferredSerializer, enabledEvents, () -> config.pistons());
