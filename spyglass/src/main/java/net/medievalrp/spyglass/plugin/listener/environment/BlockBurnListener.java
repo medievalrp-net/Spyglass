@@ -1,5 +1,8 @@
 package net.medievalrp.spyglass.plugin.listener.environment;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import net.medievalrp.spyglass.api.event.BlockBreakRecord;
 import net.medievalrp.spyglass.api.event.BlockSnapshot;
@@ -12,6 +15,7 @@ import net.medievalrp.spyglass.plugin.listener.RecordingSupport;
 import net.medievalrp.spyglass.plugin.pipeline.Recorder;
 import net.medievalrp.spyglass.plugin.util.BlockDependents;
 import net.medievalrp.spyglass.plugin.util.BlockLocations;
+import net.medievalrp.spyglass.plugin.util.MultiBlockPartners;
 import net.medievalrp.spyglass.api.capture.BlockSnapshots;
 import net.medievalrp.spyglass.plugin.util.PlayerSourceMetadata;
 import org.bukkit.block.Block;
@@ -79,7 +83,17 @@ public final class BlockBurnListener implements RecordingListener {
         // without firing their own BurnEvent (non-flammable wall torches,
         // pressure plates atop a burning plank, etc.). v1 walked these
         // via saveDependantBreaks from onBlockBurn; v2 was missing it.
-        for (Block dependent : BlockDependents.collectDependents(event.getBlock())) {
+        // The other half of a door, bed or tall plant drops through physics
+        // when fire burns one half, again without a BurnEvent of its own, so
+        // a rollback restored a lone half that then fell apart (#400).
+        List<Block> extras = new ArrayList<>(BlockDependents.collectDependents(event.getBlock()));
+        extras.addAll(MultiBlockPartners.partnersBeyond(List.of(event.getBlock())));
+        Set<BlockLocation> seen = new HashSet<>();
+        seen.add(location);
+        for (Block dependent : extras) {
+            if (!seen.add(BlockLocations.fromLocation(dependent.getLocation()))) {
+                continue;
+            }
             BlockSnapshot depOriginal = BlockSnapshots.capture(dependent.getState());
             BlockLocation depLocation = BlockLocations.fromLocation(dependent.getLocation());
             RecordContext depCtx = support.context(origin, source, depLocation);
