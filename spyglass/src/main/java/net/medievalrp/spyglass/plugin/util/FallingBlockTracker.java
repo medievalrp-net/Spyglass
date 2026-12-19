@@ -4,13 +4,18 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import net.medievalrp.spyglass.api.event.Origin;
+import net.medievalrp.spyglass.api.event.Source;
 import org.jetbrains.annotations.ApiStatus;
 
 /**
  * Short-lived map from "this cell is about to drop as a falling-block
- * entity" to "this is the player who caused it." Populated by
- * {@link FallingBlockCascade} when it walks up a column emitting
- * cascade break records, consumed by
+ * entity" to "this is who caused it": the player behind a break, or the
+ * explosion (and the player behind that, when traced) that knocked the
+ * support out (#398). Populated by {@link FallingBlockCascade} when it walks
+ * up a column emitting cascade break records, and by
+ * {@link net.medievalrp.spyglass.plugin.listener.block.FallingBlockLandListener}
+ * for a fall it sees start with no cascade behind it; consumed by
  * {@link net.medievalrp.spyglass.plugin.listener.block.FallingBlockLandListener}
  * when the resulting {@code FallingBlock} entity lands somewhere and
  * fires {@code EntityChangeBlockEvent}.
@@ -53,9 +58,22 @@ public final class FallingBlockTracker {
      */
     public static void track(UUID worldId, int x, int y, int z,
                              UUID playerId, String playerName) {
+        track(worldId, x, y, z, Source.player(playerId, playerName), Origin.player());
+    }
+
+    /**
+     * Register a fall attributed to {@code source} / {@code origin}, e.g. an
+     * explosion's (#398). The landing place is recorded with the same pair.
+     */
+    public static void track(UUID worldId, int x, int y, int z, Source source, Origin origin) {
         long expiresAt = System.currentTimeMillis() + TTL_MILLIS;
-        CELLS.put(new Key(worldId, x, y, z),
-                new Cell(playerId, playerName, expiresAt));
+        CELLS.put(new Key(worldId, x, y, z), new Cell(source, origin, expiresAt));
+    }
+
+    /** Whether a fall from this cell is already tracked (not consumed, not expired). */
+    public static boolean isTracked(UUID worldId, int x, int y, int z) {
+        Cell cell = CELLS.get(new Key(worldId, x, y, z));
+        return cell != null && System.currentTimeMillis() <= cell.expiresAt;
     }
 
     /**
@@ -66,7 +84,7 @@ public final class FallingBlockTracker {
     static void track(UUID worldId, int x, int y, int z,
                       UUID playerId, String playerName, long expiresAt) {
         CELLS.put(new Key(worldId, x, y, z),
-                new Cell(playerId, playerName, expiresAt));
+                new Cell(Source.player(playerId, playerName), Origin.player(), expiresAt));
     }
 
     /**
@@ -84,7 +102,7 @@ public final class FallingBlockTracker {
         if (System.currentTimeMillis() > cell.expiresAt) {
             return Optional.empty();
         }
-        return Optional.of(new Tracked(cell.playerId, cell.playerName));
+        return Optional.of(new Tracked(cell.source, cell.origin));
     }
 
     /**
@@ -109,12 +127,21 @@ public final class FallingBlockTracker {
     }
 
     /** Public DTO returned to the landing listener. */
-    public record Tracked(UUID playerId, String playerName) {
+    public record Tracked(Source source, Origin origin) {
+
+        /** The player behind the fall, or null for an unattributed explosion / gravity fall. */
+        public UUID playerId() {
+            return source.playerId();
+        }
+
+        public String playerName() {
+            return source.playerName();
+        }
     }
 
     private record Key(UUID worldId, int x, int y, int z) {
     }
 
-    private record Cell(UUID playerId, String playerName, long expiresAt) {
+    private record Cell(Source source, Origin origin, long expiresAt) {
     }
 }

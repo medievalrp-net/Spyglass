@@ -67,6 +67,8 @@ Creepers, and TNT Spyglass couldn't trace to a player, are logged under their ca
 /sg rollback c:tnt t:1h r:50
 ```
 
+Sand, gravel and concrete powder the blast knocked loose count as the explosion too: where each block started falling, where it landed, and the torches or flowers that fell off it. The rollback puts the columns back and removes the copies that landed in the crater. Blocks that fall for any other reason, with no player break or explosion behind them, are logged under `gravity`, so a rollback of the area covers them as well.
+
 ## Fire
 
 See who started it:

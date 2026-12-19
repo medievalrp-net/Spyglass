@@ -21,6 +21,7 @@ import net.medievalrp.spyglass.plugin.util.BlockDependents;
 import net.medievalrp.spyglass.plugin.util.BlockLocations;
 import net.medievalrp.spyglass.api.capture.BlockSnapshots;
 import net.medievalrp.spyglass.plugin.util.ContainerContents;
+import net.medievalrp.spyglass.plugin.util.FallingBlockCascade;
 import net.medievalrp.spyglass.api.capture.ItemSerialization;
 import net.medievalrp.spyglass.plugin.util.MultiBlockPartners;
 import net.medievalrp.spyglass.plugin.util.PlayerSourceMetadata;
@@ -83,12 +84,18 @@ public final class BlockExplodeListener implements RecordingListener {
         // torches on a wall outside the blast, pressure plates above a
         // destroyed floor). v1 walked these from onBlockExplode; v2 was
         // missing it until this pass.
+        List<Block> recorded = new ArrayList<>(event.blockList());
         for (Block dependent : BlockDependents.collectDependentsBeyond(event.blockList())) {
             breaks.add(captureBreak(dependent, dependent.getState(), occurred, origin, source));
+            recorded.add(dependent);
         }
         for (Block partner : MultiBlockPartners.partnersBeyond(event.blockList())) {
             breaks.add(captureBreak(partner, partner.getState(), occurred, origin, source));
+            recorded.add(partner);
         }
+        // Sand and gravel the blast knocks loose, and what sits on it (#398).
+        FallingBlockCascade.collectLoose(event.blockList(), recorded, breaks, source, origin,
+                block -> captureBreak(block, block.getState(), occurred, origin, source));
         recordBreaksDeferred(breaks);
     }
 

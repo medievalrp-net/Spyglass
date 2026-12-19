@@ -21,6 +21,7 @@ import net.medievalrp.spyglass.plugin.util.BlockDependents;
 import net.medievalrp.spyglass.plugin.util.BlockLocations;
 import net.medievalrp.spyglass.api.capture.BlockSnapshots;
 import net.medievalrp.spyglass.plugin.util.ContainerContents;
+import net.medievalrp.spyglass.plugin.util.FallingBlockCascade;
 import net.medievalrp.spyglass.api.capture.ItemSerialization;
 import net.medievalrp.spyglass.plugin.util.MultiBlockPartners;
 import org.bukkit.block.Block;
@@ -71,8 +72,10 @@ public final class EntityExplodeListener implements RecordingListener {
                 emitDrop(block, stack, occurred, origin, source);
             }
         }
+        List<Block> recorded = new ArrayList<>(event.blockList());
         for (Block dependent : BlockDependents.collectDependentsBeyond(event.blockList())) {
             breaks.add(captureBreak(dependent, dependent.getState(), occurred, origin, source));
+            recorded.add(dependent);
         }
         // Bed pairs, door halves, tall flowers, and cactus/sugar-cane/
         // kelp/bamboo stacks vanilla removes silently when the host is
@@ -82,7 +85,11 @@ public final class EntityExplodeListener implements RecordingListener {
         // restores parity for explosions.
         for (Block partner : MultiBlockPartners.partnersBeyond(event.blockList())) {
             breaks.add(captureBreak(partner, partner.getState(), occurred, origin, source));
+            recorded.add(partner);
         }
+        // Sand and gravel the blast knocks loose, and what sits on it (#398).
+        FallingBlockCascade.collectLoose(event.blockList(), recorded, breaks, source, origin,
+                block -> captureBreak(block, block.getState(), occurred, origin, source));
         recordBreaksDeferred(breaks);
     }
 

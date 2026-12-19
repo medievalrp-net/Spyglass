@@ -1,8 +1,15 @@
 package net.medievalrp.spyglass.plugin.util;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import net.medievalrp.spyglass.api.capture.BlockSnapshots;
 import net.medievalrp.spyglass.api.event.BlockBreakRecord;
 import net.medievalrp.spyglass.api.event.BlockSnapshot;
+import net.medievalrp.spyglass.api.event.Origin;
+import net.medievalrp.spyglass.api.event.Source;
 import net.medievalrp.spyglass.api.event.RecordContext;
 import net.medievalrp.spyglass.api.util.BlockLocation;
 import net.medievalrp.spyglass.plugin.listener.RecordingSupport;
@@ -90,6 +97,19 @@ public final class FallingBlockCascade {
             RecordContext ctx = support.playerContext(player, location);
             recorder.record(BlockBreakRecord.of(
                     ctx, "break", original.material().name(), original, after));
+            // A torch or flower on the falling block pops off when it
+            // leaves (#398); log it with the cascade.
+            for (Block dependent : BlockDependents.collectDependents(above)) {
+                if (isGravityAffected(dependent.getType())
+                        || (alreadyCascaded != null && !alreadyCascaded.add(
+                                packCell(dependent.getX(), dependent.getY(), dependent.getZ())))) {
+                    continue;
+                }
+                BlockSnapshot attached = BlockSnapshots.capture(dependent.getState());
+                recorder.record(BlockBreakRecord.of(
+                        support.playerContext(player, BlockLocations.fromBlock(dependent)),
+                        "break", attached.material().name(), attached, BlockSnapshots.air()));
+            }
             // Register this cell with the landing-tracker so when its
             // falling-block entity lands somewhere, FallingBlockLandListener
             // can attribute the landing place back to the same player.
@@ -98,6 +118,82 @@ public final class FallingBlockCascade {
             FallingBlockTracker.track(world.getUID(), x, y, z,
                     player.getUniqueId(), player.getName());
         }
+    }
+
+    /**
+     * What an explosion leaves without support (#398): the gravity blocks
+     * standing on its destroyed cells (the whole column, up to the first
+     * block that would not fall) and the blocks attached to those (a torch or
+     * flower on top of a sand column pops when the sand starts to fall).
+     * Cells in {@code recorded} (already logged by the explosion) are walked
+     * through but not returned. Main thread: reads the live world.
+     *
+     * @param destroyed the cells the explosion removes
+     * @param recorded  every cell the caller already records
+     */
+    public static Unsupported unsupportedAbove(List<Block> destroyed, Collection<Block> recorded) {
+        Set<Long> seen = new HashSet<>(recorded.size() * 2);
+        for (Block block : recorded) {
+            seen.add(packCell(block.getX(), block.getY(), block.getZ()));
+        }
+        for (Block block : destroyed) {
+            seen.add(packCell(block.getX(), block.getY(), block.getZ()));
+        }
+        List<Block> falling = new ArrayList<>();
+        for (Block base : destroyed) {
+            World world = base.getWorld();
+            int x = base.getX();
+            int z = base.getZ();
+            for (int y = base.getY() + 1, depth = 0; depth < MAX_DEPTH && y < world.getMaxHeight(); y++, depth++) {
+                if (!isGravityAffected(world.getType(x, y, z))) {
+                    break;
+                }
+                if (seen.add(packCell(x, y, z))) {
+                    falling.add(world.getBlockAt(x, y, z));
+                }
+            }
+        }
+        if (falling.isEmpty()) {
+            return Unsupported.NONE;
+        }
+        List<Block> attached = new ArrayList<>();
+        for (Block block : falling) {
+            for (Block dependent : BlockDependents.collectDependents(block)) {
+                if (seen.add(packCell(dependent.getX(), dependent.getY(), dependent.getZ()))) {
+                    attached.add(dependent);
+                }
+            }
+        }
+        return new Unsupported(falling, attached);
+    }
+
+    /**
+     * Explosion support loss as records (#398): every cell
+     * {@link #unsupportedAbove} finds is captured with {@code capture} into
+     * {@code out}, and every falling one is tracked under the explosion's
+     * {@code source} / {@code origin}, so the landed copy is logged as a place
+     * under the same attribution. A rollback then restores the column and
+     * removes the landed copies: a landing is later than the blast, so a cell
+     * holding both a blast break and a landing resolves to the blast's
+     * "before".
+     */
+    public static <T> void collectLoose(List<Block> destroyed, Collection<Block> recorded, List<T> out,
+                                        Source source, Origin origin,
+                                        java.util.function.Function<Block, T> capture) {
+        Unsupported loose = unsupportedAbove(destroyed, recorded);
+        for (Block falling : loose.falling()) {
+            out.add(capture.apply(falling));
+            FallingBlockTracker.track(falling.getWorld().getUID(),
+                    falling.getX(), falling.getY(), falling.getZ(), source, origin);
+        }
+        for (Block attached : loose.attached()) {
+            out.add(capture.apply(attached));
+        }
+    }
+
+    /** Result of {@link #unsupportedAbove}: cells that will fall, and what pops off them. */
+    public record Unsupported(List<Block> falling, List<Block> attached) {
+        static final Unsupported NONE = new Unsupported(List.of(), List.of());
     }
 
     /** WorldEdit can apply support physics synchronously, so capture before writing its support. */
