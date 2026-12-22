@@ -69,7 +69,7 @@ Results don't show that a line was blocked. Only `say` and `command` read this s
 
 ### Pistons
 
-!!! info "Added in the next release"
+!!! info "Added in 1.1.5"
 
     Older versions don't log pistons.
 
