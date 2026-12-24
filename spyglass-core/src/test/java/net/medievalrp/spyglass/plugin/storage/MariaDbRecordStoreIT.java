@@ -1,13 +1,20 @@
 package net.medievalrp.spyglass.plugin.storage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -113,6 +120,186 @@ class MariaDbRecordStoreIT {
 
     private Connection direct() throws SQLException {
         return DriverManager.getConnection("jdbc:mariadb://" + host + ":" + port + "/" + db, user, pw);
+    }
+
+    /** Kill every server-side connection the store holds, as a network drop would. */
+    private void killStoreConnections() throws SQLException {
+        try (Connection conn = direct(); Statement st = conn.createStatement()) {
+            List<Long> ids = new ArrayList<>();
+            try (ResultSet rs = st.executeQuery("SELECT id FROM information_schema.processlist "
+                    + "WHERE id <> CONNECTION_ID() AND user = SUBSTRING_INDEX(CURRENT_USER(), '@', 1)")) {
+                while (rs.next()) {
+                    ids.add(rs.getLong(1));
+                }
+            }
+            // writer + 4 readers + palette lookup
+            assertThat(ids).hasSizeGreaterThanOrEqualTo(6);
+            for (long id : ids) {
+                st.execute("KILL " + id);
+            }
+        }
+    }
+
+    // ===== Reconnect (#404) ====================================
+
+    @Test
+    void savesAndSearchesRecoverAfterConnectionsDrop() throws Exception {
+        store.save(List.of(chat("before")));
+        killStoreConnections();
+
+        store.save(List.of(chat("after")));
+
+        assertThat(countRecords()).isEqualTo(2);
+        for (int i = 0; i < 6; i++) { // more than the read pool holds
+            int one = store.withReadConnection(MariaDbRecordStoreIT::selectOne);
+            assertThat(one).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void auxiliaryWritesRecoverAfterConnectionsDrop() throws Exception {
+        killStoreConnections();
+        int one = store.withWriteConnection(MariaDbRecordStoreIT::selectOne);
+        assertThat(one).isEqualTo(1);
+    }
+
+    @Test
+    void paletteLookupsRecoverAfterConnectionsDrop() throws Exception {
+        killStoreConnections();
+        // Not in the palette cache, so this has to reach the lookup connection.
+        assertThat(store.query(request(
+                List.of(new QueryPredicate.Eq("event", "never-seen")))).records()).isEmpty();
+    }
+
+    @Test
+    void outageFailsFastThenRecoversWithoutLosingReadSlots() throws Exception {
+        try (OutageProxy proxy = new OutageProxy(host, port)) {
+            MariaDbRecordStore proxied = new MariaDbRecordStore(
+                    "127.0.0.1", proxy.port(), db, user, pw, false, RETENTION);
+            try {
+                proxied.save(List.of(chat("before")));
+                proxy.down();
+                List<EventRecord> batch = List.of(chat("during"));
+                for (int i = 0; i < 6; i++) { // more than the read pool holds
+                    assertThatThrownBy(() -> proxied.save(batch)).isInstanceOf(RuntimeException.class);
+                    assertTimeoutPreemptively(Duration.ofSeconds(20), () ->
+                            assertThatThrownBy(() -> proxied.withReadConnection(MariaDbRecordStoreIT::selectOne))
+                                    .isInstanceOf(RuntimeException.class));
+                }
+                proxy.up();
+
+                proxied.save(batch); // the recorder retries the same batch
+                proxied.save(batch); // and a repeat stays idempotent
+                assertThat(countRecords()).isEqualTo(2);
+                for (int i = 0; i < 6; i++) {
+                    int one = assertTimeoutPreemptively(Duration.ofSeconds(20),
+                            () -> proxied.withReadConnection(MariaDbRecordStoreIT::selectOne));
+                    assertThat(one).isEqualTo(1);
+                }
+            } finally {
+                proxied.close();
+            }
+        }
+    }
+
+    @Test
+    void closedStoreDoesNotReconnect() {
+        store.close();
+        assertThatThrownBy(() -> store.save(List.of(chat("late"))))
+                .hasMessageContaining("store is closed");
+    }
+
+    private static int selectOne(Connection conn) throws SQLException {
+        try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery("SELECT 1")) {
+            rs.next();
+            return rs.getInt(1);
+        }
+    }
+
+    private int countRecords() throws SQLException {
+        try (Connection conn = direct(); Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM records")) {
+            rs.next();
+            return rs.getInt(1);
+        }
+    }
+
+    /** TCP forwarder that can drop every connection and refuse new ones. */
+    private static final class OutageProxy implements AutoCloseable {
+        private final String targetHost;
+        private final int targetPort;
+        private final int port;
+        private final List<Socket> sockets = new ArrayList<>();
+        private ServerSocket listener;
+
+        OutageProxy(String targetHost, int targetPort) throws IOException {
+            this.targetHost = targetHost;
+            this.targetPort = targetPort;
+            listen(0);
+            this.port = listener.getLocalPort();
+        }
+
+        int port() {
+            return port;
+        }
+
+        void up() throws IOException {
+            listen(port);
+        }
+
+        synchronized void down() throws IOException {
+            listener.close();
+            for (Socket socket : sockets) {
+                socket.close();
+            }
+            sockets.clear();
+        }
+
+        private void listen(int onPort) throws IOException {
+            ServerSocket server = new ServerSocket();
+            server.setReuseAddress(true);
+            server.bind(new InetSocketAddress("127.0.0.1", onPort));
+            listener = server;
+            daemon(() -> {
+                while (true) {
+                    Socket client = server.accept();
+                    Socket upstream = new Socket(targetHost, targetPort);
+                    synchronized (this) {
+                        sockets.add(client);
+                        sockets.add(upstream);
+                    }
+                    daemon(() -> pump(client, upstream));
+                    daemon(() -> pump(upstream, client));
+                }
+            });
+        }
+
+        private static void pump(Socket from, Socket to) throws IOException {
+            try (from; to) {
+                from.getInputStream().transferTo(to.getOutputStream());
+            }
+        }
+
+        private interface IoWork {
+            void run() throws IOException;
+        }
+
+        private static void daemon(IoWork work) {
+            Thread thread = new Thread(() -> {
+                try {
+                    work.run();
+                } catch (IOException ignored) {
+                    // the proxy was taken down
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        @Override
+        public void close() throws IOException {
+            down();
+        }
     }
 
     // ===== Builders (shared with the SQLite suite) =============

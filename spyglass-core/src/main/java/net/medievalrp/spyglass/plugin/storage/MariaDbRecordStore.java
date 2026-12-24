@@ -152,18 +152,23 @@ public final class MariaDbRecordStore implements RecordStore {
     private final boolean readOnly;
     private final RetentionPolicy retentionPolicy;
 
-    private final Connection writeConn;
+    // Replaced, with its statements, when the server drops it (#404). Guarded
+    // by writeLock; reach the connection through writer(), never directly.
+    // Volatile so close() can cut off a stuck write without taking the lock.
+    private volatile Connection writeConn;
     private final Object writeLock = new Object();
-    private final PreparedStatement insertStatement;
-    private final PreparedStatement dictInsert;
-    private final PreparedStatement uuidInsert;
+    private PreparedStatement insertStatement;
+    private PreparedStatement dictInsert;
+    private PreparedStatement uuidInsert;
+    private volatile boolean closed;
 
     private final BlockingQueue<Connection> readPool;
     private final List<Connection> allConnections = new ArrayList<>();
     // Dedicated connection for palette reverse-lookups on a cache miss -
     // separate from the query read pool so a miss inside a decode loop that
-    // already holds a pooled connection can't deadlock it.
-    private final Connection lookupConn;
+    // already holds a pooled connection can't deadlock it. Guarded by
+    // lookupLock; reach it through lookup(), which replaces a dead one.
+    private Connection lookupConn;
     private final Object lookupLock = new Object();
 
     // Palette caches - forward (intern) and reverse (resolve). Loaded whole on
@@ -244,28 +249,9 @@ public final class MariaDbRecordStore implements RecordStore {
                 createDatabaseIfMissing();
             }
             this.writeConn = open(false);
-            if (readOnly) {
-                this.insertStatement = null;
-                this.dictInsert = null;
-                this.uuidInsert = null;
-            } else {
+            if (!readOnly) {
                 ensureSchema(writeConn);
-                this.insertStatement = writeConn.prepareStatement(INSERT_SQL);
-                // Idempotent insert-or-get: a value already in the palette
-                // table (e.g. re-interned on the recorder's retry-after-failure
-                // path, or by a value present from a prior run) resolves to its
-                // existing id via LAST_INSERT_ID instead of throwing a
-                // duplicate-key. Without this, a transient save failure + retry
-                // would re-insert an already-committed palette value and fail
-                // on UNIQUE(val) / UNIQUE(hi,lo). getGeneratedKeys returns the
-                // id whether the row was inserted or matched.
-                this.dictInsert = writeConn.prepareStatement(
-                        "INSERT INTO dict(val) VALUES (?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
-                        Statement.RETURN_GENERATED_KEYS);
-                this.uuidInsert = writeConn.prepareStatement(
-                        "INSERT INTO uuids(hi, lo, name) VALUES (?, ?, ?) "
-                                + "ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
-                        Statement.RETURN_GENERATED_KEYS);
+                prepareWriteStatements(writeConn);
             }
 
             int poolSize = Math.max(1, readPoolSize);
@@ -316,6 +302,80 @@ public final class MariaDbRecordStore implements RecordStore {
             conn.setReadOnly(true);
         }
         return conn;
+    }
+
+    private void prepareWriteStatements(Connection conn) throws SQLException {
+        this.insertStatement = conn.prepareStatement(INSERT_SQL);
+        // Idempotent insert-or-get: a value already in the palette table (e.g.
+        // re-interned on the recorder's retry-after-failure path, or by a value
+        // present from a prior run) resolves to its existing id via
+        // LAST_INSERT_ID instead of throwing a duplicate-key. Without this, a
+        // transient save failure + retry would re-insert an already-committed
+        // palette value and fail on UNIQUE(val) / UNIQUE(hi,lo).
+        // getGeneratedKeys returns the id whether the row was inserted or
+        // matched.
+        this.dictInsert = conn.prepareStatement(
+                "INSERT INTO dict(val) VALUES (?) ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
+                Statement.RETURN_GENERATED_KEYS);
+        this.uuidInsert = conn.prepareStatement(
+                "INSERT INTO uuids(hi, lo, name) VALUES (?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)",
+                Statement.RETURN_GENERATED_KEYS);
+    }
+
+    /**
+     * The write connection, replaced first if the server has dropped it. A
+     * JDBC connection never recovers from a socket error, so without this
+     * every later save fails until the server restarts (#404). Call with
+     * {@link #writeLock} held, before starting a transaction.
+     */
+    private Connection writer() throws SQLException {
+        Connection current = writeConn;
+        if (isValidQuietly(current)) {
+            return current;
+        }
+        Connection fresh = reopen(current, false);
+        // Published before preparing: if a prepare fails, the statements still
+        // belong to the old connection, so close this one to force another try.
+        writeConn = fresh;
+        if (!readOnly) {
+            try {
+                prepareWriteStatements(fresh);
+            } catch (SQLException ex) {
+                closeQuietly(fresh);
+                throw ex;
+            }
+        }
+        LOGGER.info("MariaDB write connection was lost; reconnected.");
+        return fresh;
+    }
+
+    /** The palette lookup connection, replaced first if it has died. Call with
+     *  {@link #lookupLock} held. */
+    private Connection lookup() throws SQLException {
+        if (!isValidQuietly(lookupConn)) {
+            lookupConn = reopen(lookupConn, true);
+        }
+        return lookupConn;
+    }
+
+    /** Open a replacement for {@code dead} and close it. If the server can't be
+     *  reached this throws and {@code dead} stays tracked for the next try. */
+    private Connection reopen(Connection dead, boolean asReadOnly) throws SQLException {
+        if (closed) {
+            throw new SQLException("MariaDB store is closed");
+        }
+        Connection fresh = open(asReadOnly);
+        synchronized (allConnections) {
+            if (closed) {
+                closeQuietly(fresh);
+                throw new SQLException("MariaDB store is closed");
+            }
+            allConnections.remove(dead);
+            allConnections.add(fresh);
+        }
+        closeQuietly(dead);
+        return fresh;
     }
 
     /**
@@ -454,14 +514,15 @@ public final class MariaDbRecordStore implements RecordStore {
             Map<Integer, String> pendingNames = new HashMap<>();
             long batchMinOccurred = Long.MAX_VALUE;
             try {
-                writeConn.setAutoCommit(false);
+                Connection conn = writer();
+                conn.setAutoCommit(false);
                 for (EventRecord record : records) {
                     bindRecord(record, pendingDict, pendingUuid, pendingNames);
                     insertStatement.addBatch();
                     batchMinOccurred = Math.min(batchMinOccurred, record.occurred().getEpochSecond());
                 }
                 insertStatement.executeBatch();
-                writeConn.commit();
+                conn.commit();
                 // Promote interns to the shared cache only after a durable
                 // commit, so a rolled-back batch never leaves phantom ids.
                 pendingDict.forEach((val, id) -> {
@@ -1105,7 +1166,7 @@ public final class MariaDbRecordStore implements RecordStore {
             return id;
         }
         synchronized (lookupLock) {
-            try (PreparedStatement ps = lookupConn.prepareStatement("SELECT id FROM dict WHERE val = ?")) {
+            try (PreparedStatement ps = lookup().prepareStatement("SELECT id FROM dict WHERE val = ?")) {
                 ps.setString(1, value);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (rs.next()) {
@@ -1128,7 +1189,7 @@ public final class MariaDbRecordStore implements RecordStore {
             return id;
         }
         synchronized (lookupLock) {
-            try (PreparedStatement ps = lookupConn.prepareStatement(
+            try (PreparedStatement ps = lookup().prepareStatement(
                     "SELECT id FROM uuids WHERE hi = ? AND lo = ?")) {
                 ps.setLong(1, value.getMostSignificantBits());
                 ps.setLong(2, value.getLeastSignificantBits());
@@ -1149,7 +1210,7 @@ public final class MariaDbRecordStore implements RecordStore {
 
     private String lookupDict(int id) {
         synchronized (lookupLock) {
-            try (PreparedStatement ps = lookupConn.prepareStatement("SELECT val FROM dict WHERE id = ?")) {
+            try (PreparedStatement ps = lookup().prepareStatement("SELECT val FROM dict WHERE id = ?")) {
                 ps.setInt(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
                     return rs.next() ? rs.getString(1) : null;
@@ -1162,7 +1223,7 @@ public final class MariaDbRecordStore implements RecordStore {
 
     private UUID lookupUuid(int id) {
         synchronized (lookupLock) {
-            try (PreparedStatement ps = lookupConn.prepareStatement(
+            try (PreparedStatement ps = lookup().prepareStatement(
                     "SELECT hi, lo, name FROM uuids WHERE id = ?")) {
                 ps.setInt(1, id);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -1215,13 +1276,20 @@ public final class MariaDbRecordStore implements RecordStore {
             // Server-side idle timeout (wait_timeout) can kill a long-idle
             // read connection. Validate on borrow and transparently reopen so
             // a search after a quiet night doesn't surface a stale-socket
-            // error. The writer stays hot (Spyglass logs continuously) so it
-            // doesn't need the same dance.
-            if (!isValidQuietly(conn)) {
-                replaceReadConnection(conn);
-                return borrow();
+            // error.
+            if (isValidQuietly(conn)) {
+                return conn;
             }
-            return conn;
+            try {
+                return reopen(conn, true);
+            } catch (SQLException ex) {
+                // Server unreachable: keep the dead connection's slot so the
+                // next borrow tries again. Dropping it would shrink the pool
+                // until every search blocked forever on an empty queue (#404).
+                giveBack(conn);
+                throw new RuntimeException("MariaDB read connection could not be reopened: "
+                        + ex.getMessage(), ex);
+            }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("Interrupted borrowing a MariaDB read connection", ex);
@@ -1237,24 +1305,6 @@ public final class MariaDbRecordStore implements RecordStore {
             return conn.isValid(2);
         } catch (SQLException ex) {
             return false;
-        }
-    }
-
-    private void replaceReadConnection(Connection dead) {
-        synchronized (allConnections) {
-            allConnections.remove(dead);
-        }
-        closeQuietly(dead);
-        try {
-            Connection fresh = open(true);
-            synchronized (allConnections) {
-                allConnections.add(fresh);
-            }
-            readPool.offer(fresh);
-        } catch (SQLException ex) {
-            // Couldn't reopen now (server down?); surface on the next borrow
-            // rather than spin. Re-offer nothing so the pool shrinks by one.
-            LOGGER.log(Level.WARNING, "MariaDB read connection could not be reopened", ex);
         }
     }
 
@@ -1287,7 +1337,7 @@ public final class MariaDbRecordStore implements RecordStore {
     public <T> T withWriteConnection(ConnectionWork<T> work) {
         synchronized (writeLock) {
             try {
-                return work.apply(writeConn);
+                return work.apply(writer());
             } catch (SQLException ex) {
                 throw new RuntimeException("MariaDB write failed: " + ex.getMessage(), ex);
             }
@@ -1390,7 +1440,7 @@ public final class MariaDbRecordStore implements RecordStore {
         while (true) {
             int removed;
             synchronized (writeLock) {
-                try (PreparedStatement ps = writeConn.prepareStatement(sql)) {
+                try (PreparedStatement ps = writer().prepareStatement(sql)) {
                     binder.bind(ps);
                     removed = ps.executeUpdate();
                 } catch (SQLException ex) {
@@ -1409,7 +1459,7 @@ public final class MariaDbRecordStore implements RecordStore {
      *  boot, off-thread). Empty table seeds to "far future" so sweeps skip. */
     private void seedWatermark() {
         synchronized (writeLock) {
-            try (Statement st = writeConn.createStatement();
+            try (Statement st = writer().createStatement();
                  ResultSet rs = st.executeQuery("SELECT min(occurred) FROM records")) {
                 long value = rs.next() ? rs.getLong(1) : 0L;
                 minOccurredSec = rs.wasNull() ? Long.MAX_VALUE : value;
@@ -1540,6 +1590,7 @@ public final class MariaDbRecordStore implements RecordStore {
 
     @Override
     public void close() {
+        closed = true;
         if (retention != null) {
             retention.shutdownNow();
         }
