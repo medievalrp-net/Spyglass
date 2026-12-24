@@ -1,5 +1,7 @@
 package net.medievalrp.spyglass.plugin.pipeline;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -13,6 +15,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
+import java.util.zip.Deflater;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 import net.medievalrp.spyglass.api.event.EventRecord;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
@@ -40,14 +45,16 @@ import org.jetbrains.annotations.Nullable;
  * <h2>Format &amp; crash-safety</h2>
  *
  * <p>One segment file per spilled batch in {@code <dataFolder>/spill/}, named
- * {@code <seq>.<count>.spill} where {@code seq} is a zero-padded monotonic
+ * {@code <seq>.<count>.spillz} where {@code seq} is a zero-padded monotonic
  * counter (so lexical order = chronological) and {@code count} is the record
  * count (readable even from a corrupt segment, for metrics). Each segment is
  * fsynced to a {@code .tmp} sibling then {@linkplain StandardCopyOption#ATOMIC_MOVE
  * atomically renamed}, so the drain never reads a half-written file. Segments
  * left behind by a crash are counted on construction and replayed by the drain
  * on the next run; the shared BSON layout ({@link EventBatchCodec})
- * means a replayed record round-trips identically to the storage path.
+ * means a replayed record round-trips identically to the storage path. The BSON
+ * is gzipped (#375); uncompressed {@code .spill} segments from older versions are
+ * still read.
  *
  * <p>Producers ({@link #spill}) may run on many threads; {@link #poll}/{@link
  * #ack} run only on the single drain thread.
@@ -55,8 +62,13 @@ import org.jetbrains.annotations.Nullable;
 @ApiStatus.Internal
 public final class SpillBuffer {
 
-    private static final String EXTENSION = ".spill";
+    // Compressed segments have their own extension: a version that predates them
+    // drops any .spill it cannot decode, but leaves other files alone, so a
+    // downgrade cannot destroy them. Plain .spill segments are still replayed.
+    private static final String EXTENSION = ".spillz";
+    private static final String PLAIN_EXTENSION = ".spill";
     private static final String TMP_SUFFIX = EXTENSION + ".tmp";
+    private static final String PLAIN_TMP_SUFFIX = PLAIN_EXTENSION + ".tmp";
 
     @Nullable
     private final Path dir; // null => disabled
@@ -65,6 +77,10 @@ public final class SpillBuffer {
     private final AtomicLong pendingRecords = new AtomicLong();
     private final AtomicLong pendingFiles = new AtomicLong();
     private final AtomicLong pendingBytes = new AtomicLong();
+    // Running totals, never decremented, so flush can wait for the segments on
+    // disk when it started. Settled = saved, or dropped as unreadable.
+    private final AtomicLong spilledRecords = new AtomicLong();
+    private final AtomicLong settledRecords = new AtomicLong();
     // Drain-thread-only ordered cache of segment paths still to replay, so
     // draining N segments costs one directory listing per empty-cache refill
     // instead of one listing per poll (the old oldestSegment() re-listed every
@@ -102,6 +118,14 @@ public final class SpillBuffer {
         return pendingRecords.get();
     }
 
+    long spilledRecordCount() {
+        return spilledRecords.get();
+    }
+
+    long settledRecordCount() {
+        return settledRecords.get();
+    }
+
     /** Number of overflow segments currently on disk (operator gauge). */
     long pendingSegments() {
         return pendingFiles.get();
@@ -122,18 +146,22 @@ public final class SpillBuffer {
         if (dir == null || batch.isEmpty()) {
             return;
         }
-        byte[] bytes = EventBatchCodec.encode(batch);
+        byte[] bytes = compress(EventBatchCodec.encode(batch));
         String base = String.format("%016d.%d", seq.getAndIncrement(), batch.size());
         Path tmp = dir.resolve(base + TMP_SUFFIX);
         Path file = dir.resolve(base + EXTENSION);
         try (FileChannel channel = FileChannel.open(tmp,
                 StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-            channel.write(ByteBuffer.wrap(bytes));
+            ByteBuffer remaining = ByteBuffer.wrap(bytes);
+            while (remaining.hasRemaining()) {
+                channel.write(remaining);
+            }
             // fsync the bytes before the segment becomes visible to the drain.
             channel.force(true);
         }
         Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE);
         pendingRecords.addAndGet(batch.size());
+        spilledRecords.addAndGet(batch.size());
         pendingFiles.incrementAndGet();
         pendingBytes.addAndGet(bytes.length);
     }
@@ -152,7 +180,8 @@ public final class SpillBuffer {
         for (Path oldest = nextSegment(); oldest != null; oldest = nextSegment()) {
             try {
                 byte[] bytes = Files.readAllBytes(oldest);
-                return new Spilled(oldest, bytes.length, EventBatchCodec.decode(bytes));
+                return new Spilled(oldest, bytes.length, EventBatchCodec.decode(
+                        oldest.getFileName().toString().endsWith(EXTENSION) ? decompress(bytes) : bytes));
             } catch (IOException | RuntimeException ex) {
                 // A segment that won't decode would wedge the drain forever;
                 // its records are unrecoverable, so drop it and move to the next.
@@ -160,6 +189,7 @@ public final class SpillBuffer {
                 logger.log(Level.WARNING, "Spyglass spill: dropping unreadable segment "
                         + oldest.getFileName() + " (" + ex.getMessage() + ")");
                 pendingRecords.addAndGet(-recordCountOf(oldest));
+                settledRecords.addAndGet(recordCountOf(oldest));
                 pendingFiles.decrementAndGet();
                 pendingBytes.addAndGet(-byteSizeOf(oldest));
                 deleteQuietly(oldest);
@@ -172,6 +202,7 @@ public final class SpillBuffer {
      *  {@link #poll} that produced it already removed it from the cache. */
     void ack(Spilled spilled) {
         pendingRecords.addAndGet(-spilled.records().size());
+        settledRecords.addAndGet(spilled.records().size());
         pendingFiles.decrementAndGet();
         pendingBytes.addAndGet(-spilled.bytes());
         deleteQuietly(spilled.file());
@@ -184,7 +215,7 @@ public final class SpillBuffer {
     private Path nextSegment() {
         if (segmentCache.isEmpty()) {
             try (Stream<Path> stream = Files.list(dir)) {
-                stream.filter(p -> p.getFileName().toString().endsWith(EXTENSION))
+                stream.filter(p -> isSegment(p.getFileName().toString()))
                         .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                         .forEach(segmentCache::addLast);
             } catch (IOException ex) {
@@ -209,11 +240,11 @@ public final class SpillBuffer {
         long bytes = 0;
         for (Path p : all) {
             String name = p.getFileName().toString();
-            if (name.endsWith(TMP_SUFFIX)) {
+            if (name.endsWith(TMP_SUFFIX) || name.endsWith(PLAIN_TMP_SUFFIX)) {
                 deleteQuietly(p); // half-written at the crash; the rename never landed
                 continue;
             }
-            if (!name.endsWith(EXTENSION)) {
+            if (!isSegment(name)) {
                 continue;
             }
             files++;
@@ -224,10 +255,35 @@ public final class SpillBuffer {
         seq.set(maxSeq + 1);
         pendingFiles.set(files);
         pendingRecords.set(records);
+        spilledRecords.set(records);
         pendingBytes.set(bytes);
         if (files > 0) {
             logger.info("Spyglass spill: " + records + " overflow record(s) in " + files
                     + " segment(s) left from a prior run; the drain will replay them.");
+        }
+    }
+
+    private static boolean isSegment(String name) {
+        return name.endsWith(EXTENSION) || name.endsWith(PLAIN_EXTENSION);
+    }
+
+    /** Fastest gzip level: records in a batch are near-identical, so it already
+     *  removes most of the size, and producers run this on the edit's threads. */
+    private static byte[] compress(byte[] plain) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(plain.length / 4 + 64);
+        try (GZIPOutputStream gzip = new GZIPOutputStream(out, 8192) {
+            {
+                def.setLevel(Deflater.BEST_SPEED);
+            }
+        }) {
+            gzip.write(plain);
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] decompress(byte[] compressed) throws IOException {
+        try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(compressed), 8192)) {
+            return gzip.readAllBytes();
         }
     }
 

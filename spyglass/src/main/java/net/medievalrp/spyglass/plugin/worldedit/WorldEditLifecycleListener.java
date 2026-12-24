@@ -31,18 +31,21 @@ public final class WorldEditLifecycleListener implements Listener {
     private final org.bukkit.plugin.Plugin plugin;
     private final Logger logger;
     private final java.util.function.BooleanSupplier enabledGate;
+    private final java.util.function.BooleanSupplier plotSquaredGate;
     private WorldEditSubscriber subscriber;
 
     public WorldEditLifecycleListener(Recorder recorder, RecordingSupport support,
                                       Executor asyncExecutor, org.bukkit.plugin.Plugin plugin,
                                       Logger logger, @Nullable WorldEditSubscriber existing,
-                                      java.util.function.BooleanSupplier enabledGate) {
+                                      java.util.function.BooleanSupplier enabledGate,
+                                      java.util.function.BooleanSupplier plotSquaredGate) {
         this.recorder = recorder;
         this.support = support;
         this.asyncExecutor = asyncExecutor;
         this.plugin = plugin;
         this.logger = logger;
         this.enabledGate = enabledGate;
+        this.plotSquaredGate = plotSquaredGate;
         this.subscriber = existing;
     }
 
@@ -61,7 +64,8 @@ public final class WorldEditLifecycleListener implements Listener {
             return;
         }
         try {
-            subscriber = new WorldEditSubscriber(recorder, support, asyncExecutor, plugin, logger);
+            subscriber = new WorldEditSubscriber(recorder, support, asyncExecutor, plugin, logger,
+                    plotSquaredGate.getAsBoolean());
             subscriber.register();
             logger.info("Spyglass: WorldEdit integration enabled after hot-load ("
                     + event.getPlugin().getName() + ").");

@@ -25,7 +25,7 @@ database {
 | `retention` | `"26w"` | How long records are kept. Reloads live |
 | `queue-capacity` | `100000` | Queue size that triggers a "falling behind" warning |
 | `queue-max` | `500000` | Hard queue limit. Beyond it, huge WorldEdit edits overflow to disk |
-| `spill-to-disk` | `true` | Overflow to `plugins/Spyglass/spill/` instead of memory |
+| `spill-to-disk` | `true` | Overflow to compressed files in `plugins/Spyglass/spill/` instead of memory |
 | `spill-drain-rate` | `20000` | Overflow records written back per second (`0` = no limit) |
 | `flush-timeout` | `"5s"` | On shutdown, how long to keep trying to save queued events |
 
@@ -118,6 +118,7 @@ Moves waiting for their quiet time are kept in memory. They are saved when the s
 | --- | --- | --- |
 | `commands.s-alias` | `true` | Register `/s` as a shortcut |
 | `worldedit.enabled` | `true` | Log WorldEdit and FAWE edits. This is the only switch for them; turning off `place`/`break` doesn't affect WorldEdit |
+| `worldedit.plotsquared` | `true` | Log the blocks PlotSquared changes itself: plot clears, deletes, swaps and road resets. One large plot can be millions of blocks, so set `false` to keep plot clears fast. Other WorldEdit edits are still logged. Skipped changes can't be searched or rolled back |
 | `server.name` | `"default"` | This server's name, for `srv:` when servers share a database |
 | `metrics.enabled` | `true` | Anonymous [bStats](https://bstats.org) usage stats |
 | `analytics.enabled` | `false` | Track recording stats for `/sg stats` and log them every `analytics.interval` |

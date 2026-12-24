@@ -70,7 +70,8 @@ import org.jetbrains.annotations.Nullable;
  * BlockSnapshots#capture} inline. They are rare in a bulk edit's block volume.
  *
  * <p>FastAsyncWorldEdit's fast-placement mode bypasses the extent chain and is
- * wired separately ({@link FaweHook}).
+ * wired separately ({@link FaweHook}). PlotSquared's own block queue has no edit
+ * session at all and is wired by {@link PlotSquaredHook}.
  */
 @ApiStatus.Internal
 public final class WorldEditSubscriber {
@@ -88,22 +89,48 @@ public final class WorldEditSubscriber {
     private final BoundedAsyncDispatcher buildDispatcher;
     private final Plugin plugin;
     private final Logger logger;
+    // False skips PlotSquared's clears, deletes and road resets (#375).
+    private final boolean logPlotSquared;
+    // A PlotSquaredHook. Typed Object so this class loads without PlotSquared.
+    @Nullable
+    private Object plotSquaredHook;
+    private boolean plotSquaredFailureLogged;
 
     public WorldEditSubscriber(Recorder recorder, RecordingSupport support,
-                               Executor asyncExecutor, Plugin plugin, Logger logger) {
+                               Executor asyncExecutor, Plugin plugin, Logger logger,
+                               boolean logPlotSquared) {
         this.recorder = recorder;
         this.support = support;
         this.buildDispatcher = new BoundedAsyncDispatcher(asyncExecutor, MAX_INFLIGHT_BUILDS);
         this.plugin = plugin;
         this.logger = logger;
+        this.logPlotSquared = logPlotSquared;
     }
 
     public void register() {
         WorldEdit.getInstance().getEventBus().register(this);
         logger.info("Spyglass: WorldEdit logging subscriber registered.");
+        if (Bukkit.getPluginManager().getPlugin("PlotSquared") == null) {
+            return;
+        }
+        if (!logPlotSquared) {
+            logger.info("Spyglass: PlotSquared logging disabled (worldedit.plotsquared = false);"
+                    + " plot clears, deletes and road resets are not recorded.");
+            return;
+        }
+        try {
+            plotSquaredHook = PlotSquaredHook.install(this::loggedWorld);
+        } catch (Throwable thrown) {
+            logger.warning("Spyglass: PlotSquared hook failed; its road and wall changes"
+                    + " will not be recorded: " + thrown);
+        }
     }
 
     public void unregister() {
+        if (plotSquaredHook instanceof PlotSquaredHook hook) {
+            hook.uninstall();
+            plotSquaredHook = null;
+        }
         WorldEdit.getInstance().getEventBus().unregister(this);
     }
 
@@ -120,6 +147,9 @@ public final class WorldEditSubscriber {
         // otherwise the console (covers RCON, command blocks and plugin-API
         // edits). Non-player edits used to be dropped here (#105).
         Actor actor = event.getActor();
+        if (!logPlotSquared && actor == null && PlotSquaredCaller.opensThisSession()) {
+            return;
+        }
         Source source = WorldEditActors.resolveSource(actor);
         // The live Bukkit player, when there is one, drives the main-thread
         // falling-block cascade; it stays null for non-player edits.
@@ -135,6 +165,24 @@ public final class WorldEditSubscriber {
             }
         }
         event.setExtent(new LoggingExtent(event.getExtent(), bukkitPlayer, source, world));
+    }
+
+    /** The world a PlotSquared block queue writes to, with logging. Attributed to
+     *  the console, like PlotSquared's edit sessions: neither names a player. */
+    private com.sk89q.worldedit.world.World loggedWorld(com.sk89q.worldedit.world.World weWorld) {
+        World world = Bukkit.getWorld(weWorld.getName());
+        if (world == null) {
+            return weWorld;
+        }
+        return LoggedWorld.wrap(weWorld,
+                writer -> new LoggingExtent(writer, null, Source.console(), world),
+                Bukkit::isPrimaryThread,
+                thrown -> {
+                    if (!plotSquaredFailureLogged) {
+                        plotSquaredFailureLogged = true;
+                        logger.warning("Spyglass: could not record a PlotSquared block change: " + thrown);
+                    }
+                });
     }
 
     private boolean isFawePresent() {
@@ -345,9 +393,11 @@ public final class WorldEditSubscriber {
                 Source source = this.source;
                 String serverName = support.serverName();
                 List<EventRecord> out = new ArrayList<>(batch.size() * 2);
+                // One immutable snapshot per distinct state, not per cell (#375).
+                java.util.Map<Object, BlockSnapshot> shared = new java.util.HashMap<>();
                 for (Pending p : batch) {
-                    BlockSnapshot before = p.richBefore() != null ? p.richBefore() : snapshot(p.beforeWe());
-                    BlockSnapshot after = p.richAfter() != null ? p.richAfter() : snapshot(p.afterWe());
+                    BlockSnapshot before = p.richBefore() != null ? p.richBefore() : snapshot(p.beforeWe(), shared);
+                    BlockSnapshot after = p.richAfter() != null ? p.richAfter() : snapshot(p.afterWe(), shared);
                     BlockLocation location = new BlockLocation(worldId, worldName, p.x(), p.y(), p.z());
                     WorldEditRecords.appendCell(out, support, origin, source, serverName,
                             location, p.occurred(), before, after);
@@ -375,12 +425,15 @@ public final class WorldEditSubscriber {
         /** WorldEdit block -> Spyglass snapshot (material + block-data string).
          *  No inventory / sign data: tile entities take the {@code rich*}
          *  path instead. Pure data conversion, safe off the main thread. */
-        private BlockSnapshot snapshot(BaseBlock we) {
+        private BlockSnapshot snapshot(BaseBlock we, java.util.Map<Object, BlockSnapshot> shared) {
             if (we == null || we.getBlockType().getMaterial().isAir()) {
                 return BlockSnapshots.air();
             }
-            BlockData data = BukkitAdapter.adapt(we.toImmutableState());
-            return BlockSnapshots.of(data.getMaterial(), data.getAsString());
+            var state = we.toImmutableState();
+            return shared.computeIfAbsent(state, ignored -> {
+                BlockData data = BukkitAdapter.adapt(state);
+                return BlockSnapshots.of(data.getMaterial(), data.getAsString());
+            });
         }
     }
 }

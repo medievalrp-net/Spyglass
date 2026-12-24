@@ -874,7 +874,8 @@ public final class SpyglassPlugin extends JavaPlugin {
 
         if (config.worldedit().enabled() && isWorldEditInstalled()) {
             try {
-                worldEditSubscriber = new WorldEditSubscriber(recorder, support, queryExecutor, this, getLogger());
+                worldEditSubscriber = new WorldEditSubscriber(recorder, support, queryExecutor, this, getLogger(),
+                        config.worldedit().plotSquared());
                 worldEditSubscriber.register();
             } catch (Throwable thrown) {
                 getLogger().warning("Spyglass: WorldEdit integration failed to initialize: " + thrown);
@@ -892,7 +893,7 @@ public final class SpyglassPlugin extends JavaPlugin {
         // later /sg reload of it) governs hot-load registration too.
         worldEditLifecycle = new WorldEditLifecycleListener(
                 recorder, support, queryExecutor, this, getLogger(), worldEditSubscriber,
-                () -> config.worldedit().enabled());
+                () -> config.worldedit().enabled(), () -> config.worldedit().plotSquared());
         getServer().getPluginManager().registerEvents(worldEditLifecycle, this);
 
         // bStats anonymous usage metrics. The org.bstats package is relocated

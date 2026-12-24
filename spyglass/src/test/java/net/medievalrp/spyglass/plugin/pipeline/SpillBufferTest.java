@@ -151,4 +151,62 @@ class SpillBufferTest {
         assertThat(spill.hasPending()).isFalse();
         assertThat(spill.pendingRecordCount()).isZero();
     }
+
+    @Test
+    void segmentsAreCompressedOnDisk(@TempDir Path dir) throws Exception {
+        List<EventRecord> many = new ArrayList<>();
+        for (int i = 0; i < 1_000; i++) {
+            many.add(record(UUID.randomUUID()));
+        }
+        SpillBuffer spill = new SpillBuffer(dir, true, LOG);
+        spill.spill(many);
+
+        long onDisk;
+        try (var files = Files.list(dir.resolve("spill"))) {
+            onDisk = Files.size(files.findFirst().orElseThrow());
+        }
+        assertThat(onDisk).isLessThan(EventBatchCodec.encode(many).length / 2);
+        assertThat(spill.pendingByteCount()).isEqualTo(onDisk);
+        SpillBuffer.Spilled polled = spill.poll();
+        assertThat(polled.records()).isEqualTo(EventBatchCodec.decode(EventBatchCodec.encode(many)));
+        spill.ack(polled);
+        assertThat(spill.pendingByteCount()).isZero();
+    }
+
+    @Test
+    void replaysUncompressedSegmentsFromAnOlderVersionFirst(@TempDir Path dir) throws Exception {
+        Path spillDir = Files.createDirectories(dir.resolve("spill"));
+        UUID old = UUID.randomUUID();
+        Files.write(spillDir.resolve(String.format("%016d.%d.spill", 7, 1)),
+                EventBatchCodec.encode(batch(old)));
+
+        SpillBuffer spill = new SpillBuffer(dir, true, LOG);
+        UUID fresh = UUID.randomUUID();
+        spill.spill(batch(fresh));
+        assertThat(spill.pendingRecordCount()).isEqualTo(2);
+
+        List<UUID> drained = new ArrayList<>();
+        for (SpillBuffer.Spilled s = spill.poll(); s != null; s = spill.poll()) {
+            drained.add(s.records().getFirst().id());
+            spill.ack(s);
+        }
+        assertThat(drained).containsExactly(old, fresh);
+        assertThat(spill.hasPending()).isFalse();
+    }
+
+    @Test
+    void truncatedCompressedSegmentIsDroppedNotWedged(@TempDir Path dir) throws Exception {
+        SpillBuffer spill = new SpillBuffer(dir, true, LOG);
+        spill.spill(batch(UUID.randomUUID()));
+        Path segment;
+        try (var files = Files.list(dir.resolve("spill"))) {
+            segment = files.findFirst().orElseThrow();
+        }
+        byte[] bytes = Files.readAllBytes(segment);
+        Files.write(segment, java.util.Arrays.copyOf(bytes, bytes.length / 2));
+        UUID good = UUID.randomUUID();
+        spill.spill(batch(good));
+
+        assertThat(spill.poll().records().getFirst().id()).isEqualTo(good);
+    }
 }

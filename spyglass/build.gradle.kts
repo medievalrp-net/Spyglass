@@ -26,6 +26,7 @@ val testcontainersVersion: String by rootProject.extra
 val jetbrainsAnnotationsVersion: String by rootProject.extra
 val faweVersion: String by rootProject.extra
 val worldeditVersion: String by rootProject.extra
+val plotsquaredVersion: String by rootProject.extra
 val bstatsVersion: String by rootProject.extra
 val inventoryFrameworkVersion: String by rootProject.extra
 
@@ -78,6 +79,15 @@ dependencies {
     // we need none of its transitives - paper-api + worldedit already supply
     // every other type these two classes touch.
     compileOnly("com.fastasyncworldedit:FastAsyncWorldEdit-Core:$faweVersion") {
+        isTransitive = false
+    }
+    // PlotSquared API (Maven Central), for PlotSquaredHook. Provided by the
+    // server; non-transitive for the same reason as FAWE.
+    compileOnly("com.intellectualsites.plotsquared:plotsquared-core:$plotsquaredVersion") {
+        isTransitive = false
+    }
+    // javac resolves Guice types in PlotSquared's signatures; nothing uses it.
+    compileOnly("com.google.inject:guice:7.0.0") {
         isTransitive = false
     }
     implementation("org.spongepowered:configurate-hocon:$configurateVersion")

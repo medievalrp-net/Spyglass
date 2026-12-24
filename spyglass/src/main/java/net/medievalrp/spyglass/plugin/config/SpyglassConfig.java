@@ -261,7 +261,10 @@ public record SpyglassConfig(
                 // native speed. NOT the same as events.place/break, which
                 // only gate hand place/break - flipping those does nothing
                 // to a WorldEdit op.
-                new WorldEdit(root.node("worldedit", "enabled").getBoolean(true)),
+                // worldedit.plotsquared (#375): a plot clear can be millions of
+                // records, so a plot server can opt out of just those.
+                new WorldEdit(root.node("worldedit", "enabled").getBoolean(true),
+                        root.node("worldedit", "plotsquared").getBoolean(true)),
                 parseSnapshot(root),
                 parsePistons(root));
     }
@@ -672,8 +675,10 @@ public record SpyglassConfig(
      * recording WorldEdit and FAWE edits. Distinct from the
      * {@code events.place}/{@code events.break} toggles, which only gate the
      * Bukkit hand-place/break listeners and have no effect on a WorldEdit op.
+     * {@code plotSquared = false} skips only the blocks PlotSquared itself
+     * changes: plot clears, deletes, swaps and road resets (#375).
      */
-    public record WorldEdit(boolean enabled) {
+    public record WorldEdit(boolean enabled, boolean plotSquared) {
     }
 
     /**

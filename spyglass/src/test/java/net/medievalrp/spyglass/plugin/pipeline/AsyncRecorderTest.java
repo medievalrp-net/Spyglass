@@ -25,6 +25,8 @@ import net.medievalrp.spyglass.plugin.storage.RecordStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class AsyncRecorderTest {
     @Test
@@ -560,6 +562,160 @@ class AsyncRecorderTest {
         }
     }
 
+    private static final int BULK_THREADS = 8;
+    private static final int BULK_BATCH = 30_000;
+    private static final int BULK_TOTAL = BULK_THREADS * BULK_BATCH;
+
+    /** One recordAll of {@link #BULK_BATCH} records per thread, all released together. */
+    private static List<Thread> startBulkProducers(AsyncRecorder recorder) {
+        JoinRecord template = sampleRecord();
+        CountDownLatch start = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (int t = 0; t < BULK_THREADS; t++) {
+            List<EventRecord> batch = new ArrayList<>(BULK_BATCH);
+            for (int i = 0; i < BULK_BATCH; i++) {
+                batch.add(new JoinRecord(UUID.randomUUID(), template.event(), template.occurred(),
+                        template.expiresAt(), template.origin(), template.source(),
+                        template.location(), template.server(), template.target(), template.address()));
+            }
+            Thread thread = new Thread(() -> {
+                try {
+                    start.await();
+                } catch (InterruptedException interrupted) {
+                    return;
+                }
+                recorder.recordAll(batch);
+            }, "bulk-" + t);
+            thread.start();
+            threads.add(thread);
+        }
+        start.countDown();
+        return threads;
+    }
+
+    private static void joinAll(List<Thread> threads) throws InterruptedException {
+        for (Thread thread : threads) {
+            thread.join(30_000L);
+            assertThat(thread.isAlive()).as("producer finished").isFalse();
+        }
+    }
+
+    private static void assertEveryBulkRecordSavedOnce(AsyncRecorder recorder, GatedStore store) {
+        assertThat(recorder.flush(Duration.parse("30s"))).isTrue();
+        assertThat(store.totalSaved()).as("nothing lost or saved twice").isEqualTo(BULK_TOTAL);
+        assertThat(store.distinctIds()).isEqualTo(BULK_TOTAL);
+        assertThat(recorder.droppedCount()).isZero();
+        assertThat(recorder.queueDepth()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {5_000L, 50L})
+    @Timeout(90)
+    void bulkBatchesFromManyThreadsStayNearTheCeiling(long queueMax, @TempDir Path dataFolder)
+            throws Exception {
+        // #375: each FAWE thread hands over a chunk far larger than queue-max.
+        // The store is stalled, so the depth once every producer is done is the
+        // peak (less the one batch the drain holds). 50 is below one slice.
+        SpillBuffer spill = new SpillBuffer(dataFolder, true, Logger.getLogger("test"));
+        GatedStore store = new GatedStore();
+        AsyncRecorder recorder = new AsyncRecorder(
+                1_000_000L, queueMax, store, spill, () -> false, Logger.getLogger("test"));
+        try {
+            joinAll(startBulkProducers(recorder));
+            assertThat((long) recorder.queueDepth())
+                    .as("at most one 1,000-record slice per thread over the ceiling")
+                    .isLessThanOrEqualTo(queueMax + BULK_THREADS * 1_000L);
+            assertThat(spill.pendingRecordCount()).isGreaterThan(BULK_TOTAL / 2L);
+
+            store.open();
+            assertEveryBulkRecordSavedOnce(recorder, store);
+            assertThat(spill.hasPending()).isFalse();
+        } finally {
+            store.open();
+            assertThat(recorder.shutdown(Duration.parse("5s")).dropped()).isZero();
+        }
+    }
+
+    @Test
+    @Timeout(90)
+    void bulkBatchesParkNearTheCeilingWithoutSpill() throws Exception {
+        // #375 with spill off: producers park between slices instead of
+        // admitting the rest of the chunk.
+        long queueMax = 5_000L;
+        GatedStore store = new GatedStore();
+        AsyncRecorder recorder = new AsyncRecorder(
+                1_000_000L, queueMax, store, () -> false, Logger.getLogger("test"));
+        try {
+            List<Thread> producers = startBulkProducers(recorder);
+            Thread.sleep(1_000L);
+            assertThat(producers).as("producers are parked, not done").allMatch(Thread::isAlive);
+            assertThat((long) recorder.queueDepth())
+                    .isBetween(queueMax, queueMax + BULK_THREADS * 1_000L);
+
+            store.open();
+            joinAll(producers);
+            assertEveryBulkRecordSavedOnce(recorder, store);
+        } finally {
+            store.open();
+            assertThat(recorder.shutdown(Duration.parse("5s")).dropped()).isZero();
+        }
+    }
+
+    @Test
+    @Timeout(90)
+    void bulkBatchesNeverParkOrSpillWhenUnbounded(@TempDir Path dataFolder) throws Exception {
+        // queue-max = 0 keeps the legacy unbounded queue, even with spill on.
+        SpillBuffer spill = new SpillBuffer(dataFolder, true, Logger.getLogger("test"));
+        GatedStore store = new GatedStore();
+        AsyncRecorder recorder = new AsyncRecorder(
+                1_000_000L, 0L, store, spill, () -> false, Logger.getLogger("test"));
+        try {
+            joinAll(startBulkProducers(recorder));
+            assertThat(spill.hasPending()).isFalse();
+            assertThat(recorder.queueDepth()).isBetween(BULK_TOTAL - 10_000, BULK_TOTAL);
+
+            store.open();
+            assertEveryBulkRecordSavedOnce(recorder, store);
+        } finally {
+            store.open();
+            assertThat(recorder.shutdown(Duration.parse("5s")).dropped()).isZero();
+        }
+    }
+
+    @Test
+    @Timeout(15)
+    void flushWaitsForSpilledRecordsWhileLiveOnesKeepArriving(@TempDir Path dataFolder)
+            throws Exception {
+        // Live records are saved ahead of the spill backlog, so they must not
+        // count towards the records flush is waiting for.
+        SpillBuffer spill = new SpillBuffer(dataFolder, true, Logger.getLogger("test"));
+        for (int s = 0; s < 3; s++) {
+            spill.spill(sampleBatch(50));
+        }
+        CapturingStore store = new CapturingStore();
+        AsyncRecorder recorder = new AsyncRecorder(
+                1_000_000L, 1_000L, store, spill, () -> true, Logger.getLogger("test"));
+        recorder.setSpillDrainRate(1L); // most of the backlog stays on disk
+        try {
+            var flushing = java.util.concurrent.CompletableFuture.supplyAsync(
+                    () -> recorder.flush(Duration.parse("2s")));
+            for (int i = 0; i < 1_000; i++) {
+                recorder.record(sampleRecord());
+                Thread.sleep(1L);
+            }
+            boolean flushed = flushing.get(5, TimeUnit.SECONDS);
+            assertThat(spill.hasPending()).as("the backlog is still on disk").isTrue();
+            assertThat(flushed).as("flush must not report spilled records as saved").isFalse();
+
+            recorder.setSpillDrainRate(0L);
+            assertThat(recorder.flush(Duration.parse("5s"))).isTrue();
+            assertThat(spill.hasPending()).isFalse();
+        } finally {
+            recorder.setSpillDrainRate(0L);
+            recorder.shutdown(Duration.parse("5s"));
+        }
+    }
+
     @Test
     @Timeout(25)
     void spillBacklogDrainsWhileTheQueueKeepsReceivingRecords(@TempDir Path dataFolder)
@@ -703,6 +859,7 @@ class AsyncRecorderTest {
     private static final class GatedStore implements RecordStore {
         private final CountDownLatch gate = new CountDownLatch(1);
         private final AtomicInteger saved = new AtomicInteger();
+        private final java.util.Set<UUID> ids = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         void open() {
             gate.countDown();
@@ -710,6 +867,10 @@ class AsyncRecorderTest {
 
         int totalSaved() {
             return saved.get();
+        }
+
+        int distinctIds() {
+            return ids.size();
         }
 
         @Override
@@ -720,6 +881,7 @@ class AsyncRecorderTest {
                 Thread.currentThread().interrupt();
                 return;
             }
+            records.forEach(record -> ids.add(record.id()));
             saved.addAndGet(records.size());
         }
 

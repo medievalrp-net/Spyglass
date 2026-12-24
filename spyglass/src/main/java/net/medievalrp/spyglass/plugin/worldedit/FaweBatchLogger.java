@@ -16,8 +16,10 @@ import com.sk89q.worldedit.world.item.ItemTypes;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Future;
 import net.medievalrp.spyglass.api.event.BlockSnapshot;
 import net.medievalrp.spyglass.api.event.EventRecord;
@@ -44,6 +46,16 @@ final class FaweBatchLogger implements IBatchProcessor {
     private final UUID worldId;
     private final String worldName;
     private final FaweEditDedupe loggedCells = new FaweEditDedupe();
+    // One snapshot per distinct block state in this edit. Snapshots are
+    // immutable, and a plot clear repeats a handful of states across millions
+    // of cells; building each cell its own block-data string filled the heap
+    // (#375). FAWE calls processSet from several threads.
+    private final Map<BlockState, BlockSnapshot> plainSnapshots = new ConcurrentHashMap<>();
+
+    /** Hand records over before exceeding this many, so a full-height chunk is
+     *  never held in memory whole, per FAWE thread (#375). One recorder slice:
+     *  a record more would spill as a segment of its own. */
+    private static final int FLUSH_RECORDS = 10_000;
 
     FaweBatchLogger(Recorder recorder, RecordingSupport support,
                     Source source,
@@ -128,6 +140,11 @@ final class FaweBatchLogger implements IBatchProcessor {
                         BlockLocation location = new BlockLocation(worldId, worldName, wx, wy, wz);
                         WorldEditRecords.appendCell(out, support, origin, source, serverName,
                                 location, occurred, before, after);
+                        // A cell adds up to two records (break and place).
+                        if (out.size() + 2 > FLUSH_RECORDS) {
+                            recorder.recordAll(out);
+                            out = new ArrayList<>();
+                        }
                     }
                 }
             }
@@ -159,13 +176,23 @@ final class FaweBatchLogger implements IBatchProcessor {
         if (weState == null) {
             return BlockSnapshots.air();
         }
+        if (tile == null) {
+            BlockSnapshot shared = plainSnapshots.get(weState);
+            if (shared != null) {
+                return shared;
+            }
+        }
         try {
             BlockData data = BukkitAdapter.adapt(weState);
             Material material = data.getMaterial();
             String blockDataStr = data.getAsString();
             List<StoredItem> items = tile == null ? List.of() : parseContainerItems(tile);
-            return new BlockSnapshot(material, blockDataStr,
+            BlockSnapshot snapshot = new BlockSnapshot(material, blockDataStr,
                     items, List.of(), List.of(), List.of(), null);
+            if (tile == null) {
+                plainSnapshots.put(weState, snapshot);
+            }
+            return snapshot;
         } catch (RuntimeException ex) {
             return BlockSnapshots.air();
         }

@@ -83,6 +83,9 @@ public final class AsyncRecorder implements Recorder {
         intakeFilter = java.util.Objects.requireNonNull(filter);
     }
 
+    private static final int BULK_SLICE_MIN = 1_000;
+    private static final int BULK_SLICE_MAX = 10_000;
+
     private final LinkedBlockingDeque<EventRecord> queue = new LinkedBlockingDeque<>();
     private final long warnThreshold;
     // Hard queue ceiling that off-main producers backpressure against;
@@ -102,6 +105,10 @@ public final class AsyncRecorder implements Recorder {
     private final AtomicLong drained = new AtomicLong();
     private final AtomicLong accepted = new AtomicLong();
     private final AtomicLong dropped = new AtomicLong();
+    // Records put on, and saved from, the in-RAM queue. Kept apart from the
+    // spill totals because the drain saves live records ahead of the backlog.
+    private final AtomicLong queued = new AtomicLong();
+    private final AtomicLong queueSaved = new AtomicLong();
     private final AtomicLong lastWarnedDepth = new AtomicLong();
     // Backpressure gate: off-main producers park on spaceMonitor when the
     // queue is at queueMax; the drain notifies after it frees space. The
@@ -288,6 +295,7 @@ public final class AsyncRecorder implements Recorder {
         // the gate guarantees room the record always lands.
         awaitCapacityIfBlockable();
         accepted.incrementAndGet();
+        queued.incrementAndGet();
         queue.offer(record);
         // Analytics intake count (#168): null unless analytics.enabled.
         IngestStats stats = ingestStats;
@@ -335,7 +343,28 @@ public final class AsyncRecorder implements Recorder {
         // would grow the queue unbounded again. The bulk recordAll callers are
         // the WE firehose and the (tiny, synthesized) rollback audit, so spilling
         // regardless of thread is correct for both.
-        if (spill.enabled() && queueMax > 0 && queue.size() >= queueMax) {
+        //
+        // The batch is admitted in slices, each checked against the ceiling with
+        // its own size counted in. FAWE hands over a whole chunk per call - up
+        // to hundreds of thousands of records - from several threads at once, so
+        // one check for the whole batch let the queue overshoot the ceiling many
+        // times over and run the server out of memory (#375). Slicing also keeps
+        // each spill segment small enough to encode and replay cheaply.
+        int slice = bulkSliceSize();
+        for (int from = 0; from < records.size(); from += slice) {
+            admitSlice(records.subList(from, Math.min(from + slice, records.size())));
+        }
+    }
+
+    /** Records admitted per ceiling check: a drain batch, or less when the
+     *  ceiling is low enough that a full one would swallow it. */
+    private int bulkSliceSize() {
+        return queueMax <= 0 ? BULK_SLICE_MAX
+                : (int) Math.max(BULK_SLICE_MIN, Math.min(BULK_SLICE_MAX, queueMax / 10));
+    }
+
+    private void admitSlice(List<EventRecord> records) {
+        if (spill.enabled() && queueMax > 0 && queue.size() + (long) records.size() > queueMax) {
             try {
                 spill.spill(records);
                 warnIfSpillBacklog();
@@ -351,13 +380,14 @@ public final class AsyncRecorder implements Recorder {
             }
         }
         // No spill (disabled, unbounded, or below the ceiling): gate once
-        // before the batch — an off-main producer parks until there is room;
+        // before the slice — an off-main producer parks until there is room;
         // the primary thread and an unbounded queue fall straight through.
         // Deliberately skips the per-record committed hook: firing one Bukkit
         // RecordCommittedEvent per rolled/edited block on the main thread would
         // cost more than the op that produced them, and no reactive
         // integration needs a per-block notification.
         awaitCapacityIfBlockable();
+        queued.addAndGet(records.size());
         for (EventRecord record : records) {
             queue.offer(record);
         }
@@ -486,9 +516,16 @@ public final class AsyncRecorder implements Recorder {
         }
         // Include spilled overflow in the mark: a rollback issued right after a
         // paste must wait for records sitting in the disk spill too, not just
-        // the in-RAM queue, or it would read before they reach the store.
+        // the in-RAM queue, or it would read before they reach the store. Queue
+        // and spill each need their own mark: the drain saves live records ahead
+        // of the backlog, so a total alone is reached by records that arrived
+        // after this flush began. The total still covers a recordAll in progress.
         long highWaterMark = accepted.get();
-        while (drained.get() < highWaterMark) {
+        long queueMark = queued.get();
+        long spillMark = spill.spilledRecordCount();
+        while (drained.get() < highWaterMark
+                || queueSaved.get() < queueMark
+                || spill.settledRecordCount() < spillMark) {
             if (System.nanoTime() >= deadlineNanos) {
                 return false;
             }
@@ -644,6 +681,7 @@ public final class AsyncRecorder implements Recorder {
             }
             return false;
         }
+        queueSaved.addAndGet(batch.size());
         return true;
     }
 
@@ -707,6 +745,7 @@ public final class AsyncRecorder implements Recorder {
             try {
                 store.save(batch);
                 drained.addAndGet(batch.size());
+                queueSaved.addAndGet(batch.size());
                 return;
             } catch (RuntimeException ex) {
                 attempt++;

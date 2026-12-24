@@ -11,7 +11,7 @@ class LiveConfigTest {
     @Test void disablingHandBreakLoggingDoesNotDisableWorldEdit() {
         var config = org.mockito.Mockito.mock(SpyglassConfig.class);
         org.mockito.Mockito.when(config.events()).thenReturn(Map.of("break", new SpyglassConfig.EventSettings(false, "broke", null, false)));
-        org.mockito.Mockito.when(config.worldedit()).thenReturn(new SpyglassConfig.WorldEdit(true));
+        org.mockito.Mockito.when(config.worldedit()).thenReturn(new SpyglassConfig.WorldEdit(true, true));
         var record = org.mockito.Mockito.mock(net.medievalrp.spyglass.api.event.JoinRecord.class);
         org.mockito.Mockito.when(record.event()).thenReturn("break");
         org.mockito.Mockito.when(record.origin()).thenReturn(net.medievalrp.spyglass.api.event.Origin.worldEdit());
