@@ -779,4 +779,45 @@ class ResultRendererTest {
         }
         return false;
     }
+
+    // #402: the player tool shows the item but not its raw plugin data.
+    @Test
+    void playerToolRowsHideItemTags() {
+        Instant now = Instant.now();
+        var item = new net.medievalrp.spyglass.api.event.StoredItem(0, "PAPER", null, "Shop key",
+                List.of("Front door"), List.of("unbreaking 1"), "{owner:\"secret-id\"}");
+        var withdraw = new net.medievalrp.spyglass.api.event.ContainerWithdrawRecord(
+                UUID.randomUUID(), "withdraw", now, now.plusSeconds(60), Origin.player(),
+                Source.player(PLAYER_ID, "Alice"), new BlockLocation(WORLD_ID, "world", 1, 2, 3),
+                "test", "PAPER", "CHEST", 0, 1, item, null);
+        ResultRenderer renderer = breakRenderer();
+
+        Component row = renderer.renderForPlayerTool(withdraw, false);
+
+        assertThat(GsonComponentSerializer.gson().serialize(row))
+                .contains("Shop key", "Front door")
+                .doesNotContain("secret-id", "Tags");
+        assertThat(GsonComponentSerializer.gson().serialize(
+                renderer.renderSingle(withdraw, EnumSet.noneOf(Flag.class), true)))
+                .contains("secret-id");
+    }
+
+    // #402: second line of defence, should a private record ever get this far.
+    @Test
+    void playerToolRowsHideIpsAndExtensions() {
+        Instant now = Instant.now();
+        BlockLocation at = new BlockLocation(WORLD_ID, "world", 1, 2, 3);
+        Source alice = Source.player(PLAYER_ID, "Alice");
+        var join = new net.medievalrp.spyglass.api.event.JoinRecord(UUID.randomUUID(), "join",
+                now, now.plusSeconds(60), Origin.player(), alice, at, "test", "Alice", "203.0.113.9");
+        var custom = new net.medievalrp.spyglass.api.event.CustomRecord(UUID.randomUUID(), "voice",
+                now, now.plusSeconds(60), Origin.player(), alice, at, "test", "voice", "hi",
+                java.util.Map.of("channel", "secret-channel"));
+        ResultRenderer renderer = breakRenderer();
+
+        assertThat(GsonComponentSerializer.gson().serialize(renderer.renderForPlayerTool(join, false)))
+                .doesNotContain("203.0.113.9");
+        assertThat(GsonComponentSerializer.gson().serialize(renderer.renderForPlayerTool(custom, false)))
+                .doesNotContain("secret-channel");
+    }
 }

@@ -20,6 +20,7 @@ import net.medievalrp.spyglass.plugin.command.service.SearchService;
 import net.medievalrp.spyglass.plugin.command.service.SnapshotService;
 import net.medievalrp.spyglass.plugin.command.service.StatsService;
 import net.medievalrp.spyglass.plugin.command.service.TeleportService;
+import net.medievalrp.spyglass.plugin.command.service.PlayerToolService;
 import net.medievalrp.spyglass.plugin.command.service.ToolService;
 import net.medievalrp.spyglass.plugin.command.service.UndoService;
 import net.medievalrp.spyglass.plugin.imports.ImportConfig;
@@ -30,6 +31,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.incendo.cloud.CommandManager;
 import org.incendo.cloud.execution.ExecutionCoordinator;
 import org.incendo.cloud.parser.standard.IntegerParser;
+import org.incendo.cloud.permission.Permission;
 import org.incendo.cloud.parser.standard.StringParser;
 import org.incendo.cloud.paper.LegacyPaperCommandManager;
 import org.jetbrains.annotations.ApiStatus;
@@ -57,6 +59,7 @@ public final class SpyglassCommands {
     private final RbqueueService rbqueue;
     private final PageCache pageCache;
     private final ToolService tool;
+    private final PlayerToolService playerTool;
     private final TeleportService teleport;
     private final SalvageService salvage;
     private final SnapshotService snapshot;
@@ -76,6 +79,7 @@ public final class SpyglassCommands {
                         RbqueueService rbqueue,
                         PageCache pageCache,
                         ToolService tool,
+                        PlayerToolService playerTool,
                         TeleportService teleport,
                         SalvageService salvage,
                         SnapshotService snapshot,
@@ -95,6 +99,7 @@ public final class SpyglassCommands {
         this.rbqueue = rbqueue;
         this.pageCache = pageCache;
         this.tool = tool;
+        this.playerTool = playerTool;
         this.teleport = teleport;
         this.salvage = salvage;
         this.snapshot = snapshot;
@@ -118,6 +123,7 @@ public final class SpyglassCommands {
     private static final List<String> UNDO_ALIASES = List.of("undo", "u");
     private static final List<String> RBQUEUE_ALIASES = List.of("rbqueue", "queue", "rbq");
     private static final List<String> TOOL_ALIASES = List.of("tool", "t", "inspect");
+    private static final List<String> PLAYER_TOOL_ALIASES = List.of("ptool", "pt");
     private static final List<String> EVENTS_ALIASES = List.of("events", "e");
     private static final List<String> HELP_ALIASES = List.of("help", "h", "?");
     private static final List<String> INVENTORY_ALIASES = List.of("inventory", "inv", "salvage");
@@ -220,14 +226,29 @@ public final class SpyglassCommands {
             for (String name : PAGE_ALIASES) {
                 manager.command(manager.commandBuilder(root).literal(name)
                         .required("number", IntegerParser.integerParser(1))
-                        .permission("spyglass.use")
-                        .handler(ctx -> pageCache.show(ctx.sender(), ctx.get("number"))));
+                        // Player-tool results paginate too (#402); staff
+                        // results still need spyglass.use.
+                        .permission(Permission.anyOf(Permission.of("spyglass.use"),
+                                Permission.of(PlayerToolService.PERMISSION)))
+                        .handler(ctx -> {
+                            if (search.canPage(ctx.sender())) {
+                                pageCache.show(ctx.sender(), ctx.get("number"));
+                            } else {
+                                ctx.sender().sendMessage(Feedback.warn("No active search results."));
+                            }
+                        }));
             }
 
             for (String name : TOOL_ALIASES) {
                 manager.command(manager.commandBuilder(root).literal(name)
                         .permission("spyglass.tool")
                         .handler(ctx -> tool.toggle(ctx.sender())));
+            }
+
+            for (String name : PLAYER_TOOL_ALIASES) {
+                manager.command(manager.commandBuilder(root).literal(name)
+                        .permission(PlayerToolService.PERMISSION)
+                        .handler(ctx -> playerTool.toggle(ctx.sender())));
             }
 
             for (String name : INVENTORY_ALIASES) {

@@ -2,9 +2,11 @@ package net.medievalrp.spyglass.plugin.command.service;
 
 import net.medievalrp.spyglass.plugin.command.render.Feedback;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletionStage;
 import java.util.function.IntFunction;
 import java.util.logging.Logger;
@@ -32,6 +34,10 @@ public final class SearchService {
     private final ServiceSupport support;
     private final IpQueryResolver ipResolver;
     private final Logger logger;
+    // Senders whose cached page came from the /sg ptool wand. Main thread only;
+    // weak so a player who leaves is forgotten.
+    private final Set<CommandSender> playerToolPages =
+            Collections.newSetFromMap(new WeakHashMap<>());
 
     public SearchService(SpyglassApi api,
                          QueryStringParser parser,
@@ -66,15 +72,37 @@ public final class SearchService {
     }
 
     public void executeRequest(CommandSender sender, QueryRequest request) {
+        run(sender, request, false);
+    }
+
+    /** A /sg ptool lookup (#402): rows leave out what players should not see. */
+    public void executePlayerRequest(CommandSender sender, QueryRequest request) {
+        run(sender, request, true);
+    }
+
+    /**
+     * Whether {@code /sg page} may show the sender's cached results.
+     * {@code spyglass.ptool} alone only pages through player tool results, so
+     * someone who lost staff access cannot reopen an earlier search (#402).
+     */
+    public boolean canPage(CommandSender sender) {
+        return sender.hasPermission("spyglass.use") || playerToolPages.contains(sender);
+    }
+
+    private void run(CommandSender sender, QueryRequest request, boolean playerTool) {
         sender.sendMessage(Feedback.querying());
         searchQuery(request).whenComplete((result, error) -> {
             if (error != null) {
                 logger.warning("Spyglass search failed: " + error);
-                support.onMainThread(() -> sender.sendMessage(
-                        Feedback.error("Query failed: " + error.getMessage())));
+                // Driver errors can name the database host, and /sg ptool puts
+                // this path in front of regular players (#402).
+                support.onMainThread(() -> sender.sendMessage(Feedback.error(
+                        sender.hasPermission("spyglass.search")
+                                ? "Query failed: " + error.getMessage()
+                                : "Lookup failed. Please tell a staff member.")));
                 return;
             }
-            support.onMainThread(() -> handleResults(sender, request, result));
+            support.onMainThread(() -> handleResults(sender, request, result, playerTool));
         });
     }
 
@@ -92,7 +120,13 @@ public final class SearchService {
         return api.query(request);
     }
 
-    private void handleResults(CommandSender sender, QueryRequest request, QueryResult result) {
+    private void handleResults(CommandSender sender, QueryRequest request, QueryResult result,
+                               boolean playerTool) {
+        // Remove first: after a relog the set would keep the old, equal Player.
+        playerToolPages.remove(sender);
+        if (playerTool) {
+            playerToolPages.add(sender);
+        }
         boolean grouping = request.grouping()
                 && !request.flags().contains(Flag.NO_GROUP)
                 && !result.aggregations().isEmpty();
@@ -129,6 +163,9 @@ public final class SearchService {
             var flags = request.flags();
             lines = index -> {
                 EventRecord record = records.get(index);
+                if (playerTool) {
+                    return renderer.renderForPlayerTool(record, rolledBack.contains(record.id()));
+                }
                 return renderer.renderSingle(record, flags, showIp,
                         rolledBack.contains(record.id()));
             };

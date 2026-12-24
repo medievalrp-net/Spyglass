@@ -8,6 +8,7 @@ Every permission defaults to **op**. Give them to staff with your permissions pl
 | `spyglass.search` | `/sg search`, and `/sgv` on the proxy |
 | `spyglass.search.ip` | Seeing IP addresses in results, and the `ip:` key. Without it, IPs show as `(ip hidden)` |
 | `spyglass.tool` | The inspection wand (`/sg tool`) |
+| `spyglass.ptool` | The player tool (`/sg ptool`): block and container history only, safe for regular players |
 | `spyglass.tele` | Teleporting by clicking a search result |
 | `spyglass.worldedit` | The `-we` flag (search inside your WorldEdit selection) |
 | `spyglass.rollback` | `/sg rollback`, `/sg restore`, `/sg undo`, `/sg rbqueue` |

@@ -74,7 +74,7 @@ public final class ResultRenderer {
         // skipped because any one sample.location() would be misleading.
         // The flags ride through so the drill-down click command can
         // carry the parent search's scope (notably -g) forward.
-        return line(sample, count, true, false, safe, showIp, rolledBack);
+        return line(sample, count, true, false, safe, showIp, rolledBack, true);
     }
 
     public Component renderSingle(EventRecord record, java.util.EnumSet<net.medievalrp.spyglass.api.query.Flag> flags,
@@ -88,12 +88,20 @@ public final class ResultRenderer {
                 ? java.util.EnumSet.noneOf(net.medievalrp.spyglass.api.query.Flag.class)
                 : flags;
         boolean extended = safe.contains(net.medievalrp.spyglass.api.query.Flag.EXTENDED);
-        return line(record, 1, false, extended, safe, showIp, rolledBack);
+        return line(record, 1, false, extended, safe, showIp, rolledBack, true);
+    }
+
+    /** A row for the /sg ptool wand (#402): no IP and no raw metadata (item
+     *  tags, extensions), whoever is looking. */
+    public Component renderForPlayerTool(EventRecord record, boolean rolledBack) {
+        return line(record, 1, false, false,
+                java.util.EnumSet.of(net.medievalrp.spyglass.api.query.Flag.NO_GROUP),
+                false, rolledBack, false);
     }
 
     private Component line(EventRecord record, long count, boolean grouped, boolean extended,
                            java.util.EnumSet<net.medievalrp.spyglass.api.query.Flag> flags,
-                           boolean showIp, boolean rolledBack) {
+                           boolean showIp, boolean rolledBack, boolean showMetadata) {
         // v1 grouped: "= (24/4/26) SOURCE verb [qty ]TARGET xCOUNT TIME"
         // v1 ungrouped: "= SOURCE verb [qty ]TARGET TIME"
         var builder = Component.text()
@@ -151,7 +159,7 @@ public final class ResultRenderer {
             builder.append(Component.text(" x" + count, NamedTextColor.GREEN));
         }
         builder.append(Component.text(" " + timeAgo(record.occurred()), NamedTextColor.WHITE))
-                .hoverEvent(HoverEvent.showText(hover(record, count, showIp)));
+                .hoverEvent(HoverEvent.showText(hover(record, count, showIp, showMetadata)));
         if (grouped) {
             // Grouped result: click drills down into the per-player,
             // per-event stream. Matches v1's buildDetailCommand shape.
@@ -298,7 +306,7 @@ public final class ResultRenderer {
                         Component.text("Page " + targetPage, NamedTextColor.RED)));
     }
 
-    private Component hover(EventRecord record, long count, boolean showIp) {
+    private Component hover(EventRecord record, long count, boolean showIp, boolean showMetadata) {
         List<Component> lines = new ArrayList<>();
         lines.add(kv("Source", record.sourceName()));
         lines.add(kv("Event", record.event()));
@@ -341,11 +349,13 @@ public final class ResultRenderer {
         }
         // Plugin-supplied extension fields (e.g. a chat channel) get their own
         // hover line, so they're visible even with no DisplayRenderer registered.
-        record.extensions().forEach((key, value) -> lines.add(kv(capitalizeKey(key), value)));
+        if (showMetadata) {
+            record.extensions().forEach((key, value) -> lines.add(kv(capitalizeKey(key), value)));
+        }
         // Custom item detail (name / lore / enchants) for the item this record
         // is about — lets an operator tell one IRON_HORSE_ARMOR apart from the
         // next. Vanilla items contribute nothing.
-        appendItemDetail(lines, record);
+        appendItemDetail(lines, record, showMetadata);
         // Append extra hover lines from a registered DisplayRenderer, if any.
         if (api != null) {
             api.displayRenderer(record.event()).ifPresent(renderer -> {
@@ -428,7 +438,7 @@ public final class ResultRenderer {
      * projections only (colors were stripped at record time); a vanilla item
      * with no name, lore, enchants, or custom data adds nothing.
      */
-    private static void appendItemDetail(List<Component> lines, EventRecord record) {
+    private static void appendItemDetail(List<Component> lines, EventRecord record, boolean showTags) {
         StoredItem item = subjectItem(record);
         if (item == null) {
             return;
@@ -436,7 +446,7 @@ public final class ResultRenderer {
         boolean hasName = item.name() != null && !item.name().isBlank();
         boolean hasLore = !item.lore().isEmpty();
         boolean hasEnchants = !item.enchants().isEmpty();
-        boolean hasTags = item.tags() != null && !item.tags().isBlank();
+        boolean hasTags = showTags && item.tags() != null && !item.tags().isBlank();
         if (!hasName && !hasLore && !hasEnchants && !hasTags) {
             return;
         }

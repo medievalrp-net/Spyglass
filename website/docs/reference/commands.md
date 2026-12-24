@@ -8,6 +8,7 @@ The root command is `/spyglass`. `/sg` always works too, and so does `/s` unless
 | `/sg search <keys>` | `s`, `sc`, `lookup`, `l` | `spyglass.search` | [Search the log](../guide/searching.md) |
 | `/sg page <n>` | `p`, `pg` | `spyglass.use` | Show another page of your last search |
 | `/sg tool` | `t`, `inspect` | `spyglass.tool` | Toggle the [inspection wand](../guide/inspecting.md) |
+| `/sg ptool` | `pt` | `spyglass.ptool` | Toggle the [player tool](../guide/inspecting.md#a-wand-for-regular-players), which shows only block and container history |
 | `/sg rollback <keys>` | `rb`, `roll` | `spyglass.rollback` | [Roll back](../guide/rollback.md) matching changes |
 | `/sg restore <keys>` | `rs`, `rst` | `spyglass.rollback` | Re-apply rolled-back changes |
 | `/sg undo` | `u` | `spyglass.rollback` | Reverse your last rollback or restore (in-game only) |

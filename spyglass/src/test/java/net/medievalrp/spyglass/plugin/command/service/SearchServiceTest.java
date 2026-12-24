@@ -154,12 +154,76 @@ class SearchServiceTest {
         CompletableFuture<QueryResult> failed = new CompletableFuture<>();
         failed.completeExceptionally(new RuntimeException("boom"));
         when(fixture.api.query(request)).thenReturn(failed);
+        when(fixture.sender.hasPermission("spyglass.search")).thenReturn(true);
         List<Component> messages = ServiceTestSupport.captureMessages(fixture.sender);
 
         fixture.subject.execute(fixture.sender, "a:break");
 
         assertThat(ServiceTestSupport.plainTexts(messages))
                 .anyMatch(line -> line.contains("Query failed") && line.contains("boom"));
+    }
+
+    private static QueryRequest wandRequest() {
+        return new QueryRequest(List.of(), net.medievalrp.spyglass.api.query.Sort.NEWEST_FIRST, 100,
+                java.util.EnumSet.of(net.medievalrp.spyglass.api.query.Flag.NO_GROUP), false);
+    }
+
+    // #402: driver errors can name the database host.
+    @Test
+    void playersGetAGenericErrorInsteadOfTheDriverMessage() {
+        TestFixture fixture = new TestFixture();
+        QueryRequest request = wandRequest();
+        when(fixture.api.query(request)).thenReturn(CompletableFuture.failedFuture(
+                new RuntimeException("Connection refused: db.internal:3306")));
+        List<Component> messages = ServiceTestSupport.captureMessages(fixture.sender);
+
+        fixture.subject.executePlayerRequest(fixture.sender, request);
+
+        assertThat(ServiceTestSupport.plainTexts(messages))
+                .anyMatch(line -> line.contains("Lookup failed"))
+                .noneMatch(line -> line.contains("db.internal") || line.contains("refused"));
+    }
+
+    // #402: the player tool shows the same rows to staff, IP permission or not.
+    @Test
+    void playerRequestsUseThePlayerRowsWhateverTheSenderMaySee() {
+        TestFixture fixture = new TestFixture();
+        QueryRequest request = wandRequest();
+        BlockBreakRecord record = record();
+        when(fixture.sender.hasPermission(any(String.class))).thenReturn(true);
+        when(fixture.api.query(request)).thenReturn(CompletableFuture.completedFuture(
+                new QueryResult(List.of(record), List.of())));
+
+        fixture.subject.executePlayerRequest(fixture.sender, request);
+
+        org.mockito.ArgumentCaptor<java.util.function.IntFunction> captor =
+                org.mockito.ArgumentCaptor.forClass(java.util.function.IntFunction.class);
+        verify(fixture.pageCache).store(ArgumentMatchers.eq(fixture.sender),
+                ArgumentMatchers.eq(1), captor.capture());
+        captor.getValue().apply(0);
+        verify(fixture.renderer).renderForPlayerTool(record, false);
+        verify(fixture.renderer, never()).renderSingle(any(), any(), anyBoolean(), anyBoolean());
+    }
+
+    // #402: losing staff access must not leave an old staff search readable
+    // through the /sg page that spyglass.ptool allows.
+    @Test
+    void onlyPlayerToolResultsCanBePagedWithoutTheUsePermission() {
+        TestFixture fixture = new TestFixture();
+        QueryRequest request = wandRequest();
+        when(fixture.api.query(request)).thenReturn(CompletableFuture.completedFuture(
+                new QueryResult(List.of(record()), List.of())));
+
+        fixture.subject.executeRequest(fixture.sender, request);
+        assertThat(fixture.subject.canPage(fixture.sender)).isFalse();
+
+        fixture.subject.executePlayerRequest(fixture.sender, request);
+        assertThat(fixture.subject.canPage(fixture.sender)).isTrue();
+
+        fixture.subject.executeRequest(fixture.sender, request);
+        assertThat(fixture.subject.canPage(fixture.sender)).isFalse();
+        when(fixture.sender.hasPermission("spyglass.use")).thenReturn(true);
+        assertThat(fixture.subject.canPage(fixture.sender)).isTrue();
     }
 
     // #319: the reverted-row set on the result must reach the renderer, so a

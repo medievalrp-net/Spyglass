@@ -34,6 +34,10 @@ permissions:
     default: op
   spyglass.tool:
     default: op
+  # /sg ptool, the inspection wand for regular players: block and container
+  # history only, never IPs, chat or commands. Separate from spyglass.tool (#402).
+  spyglass.ptool:
+    default: op
   spyglass.worldedit:
     default: op
   spyglass.tele:

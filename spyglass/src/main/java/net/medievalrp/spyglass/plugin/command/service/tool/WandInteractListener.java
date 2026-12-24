@@ -4,6 +4,8 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import net.medievalrp.spyglass.api.query.Flag;
 import net.medievalrp.spyglass.api.query.QueryPredicate;
 import net.medievalrp.spyglass.api.query.QueryRequest;
@@ -12,6 +14,7 @@ import net.medievalrp.spyglass.api.util.BlockLocation;
 import net.medievalrp.spyglass.api.util.Duration;
 import net.medievalrp.spyglass.plugin.command.param.RadiusParam;
 import net.medievalrp.spyglass.plugin.command.render.Feedback;
+import net.medievalrp.spyglass.plugin.command.service.PlayerToolService;
 import net.medievalrp.spyglass.plugin.command.service.SearchService;
 import net.medievalrp.spyglass.plugin.command.service.ToolService;
 import net.medievalrp.spyglass.plugin.config.SpyglassConfig;
@@ -40,6 +43,9 @@ public final class WandInteractListener implements Listener {
     private final ToolService tool;
     private final SearchService search;
     private volatile SpyglassConfig config;
+    private static final long PLAYER_QUERY_INTERVAL_NANOS = 500_000_000L;
+    // Main thread only; weak so a player who leaves is forgotten.
+    private final Map<Player, Long> lastPlayerQuery = new WeakHashMap<>();
 
 
     public WandInteractListener(ToolService tool, SearchService search, SpyglassConfig config) {
@@ -65,13 +71,13 @@ public final class WandInteractListener implements Listener {
         }
         if (event.getAction() == Action.LEFT_CLICK_BLOCK) {
             denyAndSync(event, player, block);
-            if (event.getHand() == EquipmentSlot.HAND) queryAt(player, block.getLocation());
+            if (event.getHand() == EquipmentSlot.HAND) inspect(player, event.getItem(), block.getLocation());
             return;
         }
         if (event.getAction() == Action.RIGHT_CLICK_BLOCK) {
             Block target = block.getRelative(event.getBlockFace());
             denyAndSync(event, player, block, target);
-            if (event.getHand() == EquipmentSlot.HAND) queryAt(player, target.getLocation());
+            if (event.getHand() == EquipmentSlot.HAND) inspect(player, event.getItem(), target.getLocation());
         }
     }
 
@@ -96,7 +102,7 @@ public final class WandInteractListener implements Listener {
         event.setCancelled(true);
         Block block = event.getBlock();
         player.sendBlockChange(block.getLocation(), block.getBlockData());
-        queryAt(player, block.getLocation());
+        inspect(player, player.getInventory().getItemInMainHand(), block.getLocation());
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
@@ -111,7 +117,7 @@ public final class WandInteractListener implements Listener {
         player.sendBlockChange(placed.getLocation(), placed.getBlockData());
         player.sendBlockChange(against.getLocation(), against.getBlockData());
         player.updateInventory();
-        queryAt(player, placed.getLocation());
+        inspect(player, event.getItemInHand(), placed.getLocation());
     }
 
     private boolean isHoldingWand(ItemStack stack) {
@@ -135,7 +141,12 @@ public final class WandInteractListener implements Listener {
     public void onDrop(org.bukkit.event.player.PlayerDropItemEvent event) {
         if (event.isCancelled() || !isHoldingWand(event.getItemDrop().getItemStack())) return;
         // Do not cancel: Bukkit would put the tool back in the player's hand.
+        boolean playerWand = ToolService.WandHandout.isPlayerWand(event.getItemDrop().getItemStack());
         event.getItemDrop().remove();
+        if (playerWand) {
+            event.getPlayer().sendMessage(Feedback.toolOk("Put away the Spyglass player tool."));
+            return;
+        }
         tool.deactivate(event.getPlayer());
     }
 
@@ -213,6 +224,31 @@ public final class WandInteractListener implements Listener {
     private void queryAt(Player player, Location location) {
         Duration lookbackWindow = config.tool().lookback();
         if (!tool.isActive(player.getUniqueId()) || !player.hasPermission("spyglass.tool")) return;
+        query(player, location, lookbackWindow, null);
+    }
+
+    private void inspect(Player player, ItemStack wand, Location location) {
+        if (ToolService.WandHandout.isPlayerWand(wand)) {
+            queryAsPlayer(player, location);
+        } else {
+            queryAt(player, location);
+        }
+    }
+
+    /** The /sg ptool path (#402): only {@link PlayerToolService#VISIBLE_EVENTS},
+     *  and paced, since anyone may be holding one. Never falls back to the
+     *  staff query, whatever other permissions the player has. */
+    private void queryAsPlayer(Player player, Location location) {
+        if (!player.hasPermission(PlayerToolService.PERMISSION)) return;
+        long now = System.nanoTime();
+        Long last = lastPlayerQuery.get(player);
+        if (last != null && now - last < PLAYER_QUERY_INTERVAL_NANOS) return;
+        lastPlayerQuery.put(player, now);
+        query(player, location, config.tool().lookback(),
+                new QueryPredicate.In("event", PlayerToolService.VISIBLE_EVENTS));
+    }
+
+    private void query(Player player, Location location, Duration lookbackWindow, QueryPredicate only) {
         BlockLocation anchor = BlockLocations.fromLocation(location);
         String target = location.getBlock().getType().name();
         player.sendMessage(Feedback.inspectHeader(target, anchor, lookbackWindow));
@@ -220,11 +256,18 @@ public final class WandInteractListener implements Listener {
         predicates.add(RadiusParam.groupAround(anchor, 0));
         predicates.add(new QueryPredicate.Range(
                 "occurred", lookbackWindow.before(Instant.now()), null));
+        if (only != null) {
+            predicates.add(only);
+        }
         QueryRequest request = new QueryRequest(
                 predicates, Sort.NEWEST_FIRST,
                 config.limits().searchResult(),
                 EnumSet.of(Flag.NO_GROUP),
                 false);
-        search.executeRequest(player, request);
+        if (only != null) {
+            search.executePlayerRequest(player, request);
+        } else {
+            search.executeRequest(player, request);
+        }
     }
 }

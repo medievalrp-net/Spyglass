@@ -39,3 +39,13 @@ tool {
 ```
 
 Both can be changed with [`/sg reload`](maintenance.md) without a restart. Wands players already have keep working after you change the material.
+
+## A wand for regular players
+
+```
+/sg ptool
+```
+
+The player tool works the same way, but only shows changes to blocks, signs, containers, paintings, item frames, armor stands and vehicles. It never shows IP addresses, joins, chat, private messages, commands, teleports or deaths, even to staff.
+
+Give players the `spyglass.ptool` permission and nothing else. They don't need `spyglass.use`, `spyglass.search` or `spyglass.tool`. Only operators have it by default.

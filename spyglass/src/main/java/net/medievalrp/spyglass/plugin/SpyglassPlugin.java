@@ -817,6 +817,7 @@ public final class SpyglassPlugin extends JavaPlugin {
                 rbqueueService,
                 pageCache,
                 toolService,
+                new net.medievalrp.spyglass.plugin.command.service.PlayerToolService(toolService::wandMaterial),
                 teleportService,
                 salvageService,
                 snapshotService,

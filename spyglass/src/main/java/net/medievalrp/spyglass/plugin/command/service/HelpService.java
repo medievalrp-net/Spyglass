@@ -26,6 +26,7 @@ public final class HelpService {
             new Entry("tool", "", "Toggle the inspection wand."),
             new Entry("events", "", "List every event type currently being recorded."),
             // Page 2: queue/admin/migration.
+            new Entry("ptool", "", "Toggle the player inspection wand: block and container history only."),
             new Entry("rbqueue", "", "List, cancel, or resume queued rollback jobs."),
             new Entry("inventory", "", "Open the rollback salvage inventory GUI (in-game only)."),
             new Entry("stats", "", "Show ingest analytics (when enabled in config)."),

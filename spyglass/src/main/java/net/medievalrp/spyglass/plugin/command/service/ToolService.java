@@ -32,6 +32,9 @@ import org.jetbrains.annotations.ApiStatus;
 public final class ToolService {
 
     public static final NamespacedKey WAND_KEY = new NamespacedKey("spyglass", "wand");
+    /** {@link #WAND_KEY} value marking the /sg ptool wand (#402); the staff
+     *  wand carries 1. Sharing the key gives both the same item protections. */
+    public static final byte PLAYER_WAND = 2;
 
     private final ToolStateStore store;
     public void setMaterial(Material material) { this.wandMaterial = material; }
@@ -136,7 +139,7 @@ public final class ToolService {
         ItemStack[] contents = inv.getContents();
         for (int i = 0; i < contents.length; i++) {
             ItemStack stack = contents[i];
-            if (WandHandout.isWandItem(stack)) {
+            if (WandHandout.isStaffWand(stack)) {
                 return i;
             }
         }
@@ -145,7 +148,7 @@ public final class ToolService {
 
     private boolean isWandInHand(Player player) {
         ItemStack hand = player.getInventory().getItemInMainHand();
-        return WandHandout.isWandItem(hand);
+        return WandHandout.isStaffWand(hand);
     }
 
     private static void swapToMainHand(PlayerInventory inv, int slot) {
@@ -183,17 +186,32 @@ public final class ToolService {
                     ItemStack[] contents = player.getInventory().getContents();
                     for (int i = 0; i < contents.length; i++) {
                         ItemStack stack = contents[i];
-                        if (isWandItem(stack)) {
+                        if (isStaffWand(stack)) {
                             player.getInventory().setItem(i, null);
                         }
                     }
-                    if (isWandItem(player.getItemOnCursor())) {
+                    if (isStaffWand(player.getItemOnCursor())) {
                         player.setItemOnCursor(null);
                     }
                 }
             };
         }
 
+        /** The /sg ptool wand (#402). */
+        static boolean isPlayerWand(ItemStack stack) {
+            if (!isWandItem(stack)) {
+                return false;
+            }
+            Byte kind = stack.getItemMeta().getPersistentDataContainer()
+                    .get(WAND_KEY, PersistentDataType.BYTE);
+            return kind != null && kind == PLAYER_WAND;
+        }
+
+        static boolean isStaffWand(ItemStack stack) {
+            return isWandItem(stack) && !isPlayerWand(stack);
+        }
+
+        /** Either wand: what the item protections apply to. */
         static boolean isWandItem(ItemStack stack) {
             if (stack == null || !stack.hasItemMeta()) {
                 return false;
