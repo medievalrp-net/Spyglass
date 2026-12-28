@@ -29,6 +29,24 @@ public final class IndexManager {
             // shapes, replaced by the chunk-bucketed (worldId, cx, cz, …) one.
             "location.worldId_1_location.x_1_location.z_1_location.y_1_occurred_-1_id_-1");
 
+    private static final String CHUNK_INDEX =
+            "location.worldId_1_location.cx_1_location.cz_1_occurred_-1_id_-1";
+    private static final String EXACT_LOCATION_INDEX = "spyglass_exact_location_v1";
+
+    /** True when either location index is missing, so this start has to build it. */
+    boolean needsLocationIndexBuild(MongoCollection<BsonDocument> collection) {
+        return !indexNames(collection).containsAll(Set.of(CHUNK_INDEX, EXACT_LOCATION_INDEX));
+    }
+
+    /**
+     * True once the chunk-bucketed location index exists. Startup only creates
+     * it after the chunk-bucket backfill has finished, so its presence means
+     * every older record already has its chunk fields (#405).
+     */
+    boolean hasChunkIndex(MongoCollection<BsonDocument> collection) {
+        return indexNames(collection).contains(CHUNK_INDEX);
+    }
+
     public void ensureRecordIndexes(MongoCollection<BsonDocument> collection) {
         // Each rollback index ends with (occurred desc, id desc) — the exact
         // key the keyset reader (queryPage / streamRollbackEffects) sorts by.
@@ -68,7 +86,7 @@ public final class IndexManager {
                 Indexes.ascending(RecordFields.LOCATION_WORLD_ID),
                 Indexes.ascending("location.x", "location.y", "location.z"),
                 Indexes.descending(RecordFields.OCCURRED, RecordFields.ID)),
-                new IndexOptions().name("spyglass_exact_location_v1"));
+                new IndexOptions().name(EXACT_LOCATION_INDEX));
         collection.createIndex(Indexes.ascending(RecordFields.EXPIRES_AT),
                 new IndexOptions().expireAfter(0L, TimeUnit.SECONDS));
 
@@ -76,14 +94,19 @@ public final class IndexManager {
     }
 
     private void dropSupersededIndexes(MongoCollection<BsonDocument> collection) {
-        Set<String> present = new HashSet<>();
-        for (BsonDocument index : collection.listIndexes(BsonDocument.class)) {
-            present.add(index.getString("name").getValue());
-        }
+        Set<String> present = indexNames(collection);
         for (String legacy : SUPERSEDED_INDEXES) {
             if (present.contains(legacy)) {
                 collection.dropIndex(legacy);
             }
         }
+    }
+
+    private static Set<String> indexNames(MongoCollection<BsonDocument> collection) {
+        Set<String> names = new HashSet<>();
+        for (BsonDocument index : collection.listIndexes(BsonDocument.class)) {
+            names.add(index.getString("name").getValue());
+        }
+        return names;
     }
 }

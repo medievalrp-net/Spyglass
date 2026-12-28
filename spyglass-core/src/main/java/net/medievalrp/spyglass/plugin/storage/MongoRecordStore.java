@@ -158,8 +158,26 @@ public final class MongoRecordStore implements RecordStore {
         this.rawCollection = database.getCollection(collectionName, BsonDocument.class);
         this.polymorphicCollection = database.getCollection(collectionName, EventRecord.class);
         if (performSetup) {
-            backfillChunkBuckets(rawCollection);
+            logSlowSetup(indexManager);
+            // Order matters: the chunk index marks the backfill as done, so it
+            // must only be created once the backfill has succeeded (#405).
+            if (!indexManager.hasChunkIndex(rawCollection)) {
+                backfillChunkBuckets(rawCollection);
+            }
             indexManager.ensureRecordIndexes(rawCollection);
+        }
+    }
+
+    /** Says why startup is waiting when an existing database needs one-time work. */
+    private void logSlowSetup(IndexManager indexManager) {
+        if (!indexManager.needsLocationIndexBuild(rawCollection)) {
+            return;
+        }
+        long records = rawCollection.estimatedDocumentCount();
+        if (records > 0) {
+            LOGGER.info(() -> "Preparing MongoDB indexes for about " + records
+                    + " record(s). This happens once and can take several minutes"
+                    + " on a large database; do not stop the server.");
         }
     }
 
@@ -203,10 +221,12 @@ public final class MongoRecordStore implements RecordStore {
      * Backfill the chunk-bucket fields ({@code location.cx} / {@code cz}) on
      * records that predate them, so the chunk-bucketed location index
      * covers old data too. {@link BlockLocationCodec} writes these on every
-     * new record, so this is gated on {@code location.cx} being absent: a
-     * no-op (instant) on fresh collections, and self-healing if a prior run
-     * was interrupted. A 2M backfill measured ~15 s — a one-time cost paid
-     * only when upgrading an existing collection. The server-side
+     * new record, so this only touches records where {@code location.cx} is
+     * absent, and an interrupted run picks up where it stopped. No index
+     * can answer that filter, so it reads the whole collection even when
+     * nothing is missing: the caller skips it once the chunk index exists
+     * (#405). A 2M backfill measured ~15 s — a one-time cost paid only when
+     * upgrading an existing collection. The server-side
      * {@code floor(coord / 16)} matches the codec's {@code coord >> 4} for
      * negative coordinates as well.
      */

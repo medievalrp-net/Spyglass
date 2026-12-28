@@ -40,6 +40,9 @@ class MongoRecordStoreIT {
     private static final UUID ALICE = UUID.fromString("11111111-1111-1111-1111-111111111111");
     private static final UUID WORLD = UUID.fromString("77777777-7777-7777-7777-777777777777");
 
+    private static final String CHUNK_INDEX =
+            "location.worldId_1_location.cx_1_location.cz_1_occurred_-1_id_-1";
+
     private MongoDBContainer container;
     private MongoClient rawClient;
     private MongoRecordStore store;
@@ -310,6 +313,8 @@ class MongoRecordStoreIT {
                 rawClient.getDatabase("IT").getCollection("EventRecords");
         coll.insertOne(new org.bson.Document("event", "break").append("location",
                 new org.bson.Document("x", -33).append("y", 64).append("z", 17)));
+        // A collection that old doesn't have the chunk index yet either.
+        coll.dropIndex(CHUNK_INDEX);
 
         // Constructing a store runs the one-time backfill.
         new MongoRecordStore(container.getReplicaSetUrl(), "IT", "EventRecords",
@@ -321,6 +326,66 @@ class MongoRecordStoreIT {
         // int32 (not double) so the chunk index is single-typed; floor semantics.
         assertThat(loc.getInt32("cx").getValue()).isEqualTo(-33 >> 4); // floor(-33/16) = -3
         assertThat(loc.getInt32("cz").getValue()).isEqualTo(17 >> 4);  // floor(17/16) = 1
+        assertThat(legacyIndexNames(rawClient.getDatabase("IT")
+                .getCollection("EventRecords", org.bson.BsonDocument.class))).contains(CHUNK_INDEX);
+    }
+
+    @Test
+    void startupSkipsTheBackfillScanOnceTheChunkIndexExists() {
+        // #405: the backfill filter reads every record, so it must not run
+        // again on a collection that already went through it. A planted record
+        // without cx/cz stays as it is only if the scan was skipped.
+        com.mongodb.client.MongoCollection<org.bson.Document> coll =
+                rawClient.getDatabase("IT").getCollection("EventRecords");
+        coll.insertOne(new org.bson.Document("event", "break").append("location",
+                new org.bson.Document("x", 512).append("y", 64).append("z", 512)));
+
+        new MongoRecordStore(container.getReplicaSetUrl(), "IT", "EventRecords",
+                new IndexManager()).close();
+
+        org.bson.Document loc = coll.find(new org.bson.Document("location.x", 512)).first()
+                .get("location", org.bson.Document.class);
+        assertThat(loc.containsKey("cx")).as("backfill must not run again").isFalse();
+    }
+
+    @Test
+    void startupLogsOnlyWhenIndexesHaveToBeBuilt() {
+        com.mongodb.client.MongoCollection<org.bson.Document> coll =
+                rawClient.getDatabase("IT").getCollection("EventRecords");
+        coll.insertOne(new org.bson.Document("event", "break").append("location",
+                new org.bson.Document("x", 768).append("y", 64).append("z", 768)));
+        coll.dropIndex("spyglass_exact_location_v1");
+
+        assertThat(messagesWhileOpening()).anyMatch(m -> m.startsWith("Preparing MongoDB indexes"));
+        assertThat(messagesWhileOpening()).noneMatch(m -> m.startsWith("Preparing MongoDB indexes"));
+    }
+
+    private List<String> messagesWhileOpening() {
+        List<String> messages = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord entry) {
+                messages.add(entry.getMessage());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        java.util.logging.Logger logger =
+                java.util.logging.Logger.getLogger(MongoRecordStore.class.getName());
+        logger.addHandler(handler);
+        try {
+            new MongoRecordStore(container.getReplicaSetUrl(), "IT", "EventRecords",
+                    new IndexManager()).close();
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return messages;
     }
 
     @Test
